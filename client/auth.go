@@ -951,7 +951,12 @@ func (s *managedOIDCTokenSource) refreshToken(ctx context.Context, cache tokenCa
 	}
 	config := s.oauthConfig("")
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, s.credentialClient())
-	token := cache.asOAuth2Token()
+	// Hand oauth2 only the refresh token. Given the full cached token,
+	// TokenSource returns it unchanged while it is still valid, so a refresh
+	// requested ahead of expiry (the server's expiry_warning) would never
+	// reach the token endpoint and the tunnel deadline could not move.
+	// oauth2 carries the old refresh token forward if the response omits one.
+	token := &oauth2.Token{RefreshToken: cache.RefreshToken}
 	refreshed, err := config.TokenSource(ctx, token).Token()
 	if err != nil {
 		return nil, fmt.Errorf("refresh OIDC token: %w", err)

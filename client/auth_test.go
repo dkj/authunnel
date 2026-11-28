@@ -436,6 +436,45 @@ func TestManagedOIDCTokenSourceRefreshesExpiredTokenBeforeBrowser(t *testing.T) 
 	}
 }
 
+// A cache-bypassing request (the client's answer to a server expiry_warning)
+// must hit the token endpoint even while the cached access token is still
+// valid; otherwise the same token and exp go back and the deadline never moves.
+func TestManagedOIDCTokenSourceBypassingCacheRefreshesStillValidToken(t *testing.T) {
+	provider := newFakeOIDCProvider(t)
+	cachePath := filepathForTest(t, "tokens.json")
+	writeTokenCacheForTest(t, cachePath, tokenCache{
+		Issuer:       provider.issuer(),
+		ClientID:     "authunnel-cli",
+		Scopes:       normalizeScopes("openid offline_access"),
+		AccessToken:  "still-valid-token",
+		RefreshToken: provider.validRefreshToken,
+		TokenType:    "Bearer",
+		Expiry:       time.Now().Add(2 * time.Minute),
+	})
+
+	source := &managedOIDCTokenSource{
+		issuer:      provider.issuer(),
+		clientID:    "authunnel-cli",
+		scopes:      normalizeScopes("openid offline_access"),
+		cachePath:   cachePath,
+		httpClient:  provider.server.Client(),
+		output:      io.Discard,
+		openBrowser: func(context.Context, string) error { t.Fatal("browser must not open"); return nil },
+		now:         time.Now,
+	}
+
+	token, err := source.AccessToken(context.Background(), false)
+	if err != nil {
+		t.Fatalf("expected forced refresh to succeed, got error: %v", err)
+	}
+	if token != provider.refreshedAccessToken {
+		t.Fatalf("unexpected token: got %q want %q", token, provider.refreshedAccessToken)
+	}
+	if provider.refreshRequests() != 1 {
+		t.Fatalf("expected exactly one refresh grant, got %d", provider.refreshRequests())
+	}
+}
+
 func TestManagedOIDCTokenSourceFallsBackToInteractiveLoginWhenRefreshFails(t *testing.T) {
 	provider := newFakeOIDCProvider(t)
 	provider.rejectRefresh = true
