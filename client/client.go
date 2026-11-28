@@ -818,7 +818,9 @@ func handleControlMessages(ctx context.Context, conn *wsconn.MultiplexConn, sour
 					log.Printf("failed to send refreshed token: %v", err)
 				}
 			case "token_accepted":
-				log.Println("server accepted refreshed token")
+				// Routine success, every token lifetime. Under ssh, stderr is
+				// the user's interactive session, so stay silent here and
+				// keep the output for warnings and failures.
 			case "token_rejected":
 				var payload struct {
 					Reason string `json:"reason"`
