@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -362,6 +363,70 @@ func (f *fakeTokenSource) AccessToken(_ context.Context, _ bool) (string, error)
 func (f *fakeTokenSource) TokenAfterRejection(context.Context, string) (string, error) {
 	f.rejectionCalls++
 	return f.afterRejection, nil
+}
+
+// A token_accepted that moved nothing must say so, and one from a server
+// predating the field must stay silent — the client decodes an absent
+// not_extended as false, so the two sides need no synchronised upgrade.
+func TestHandleControlMessagesWarnsOnlyWhenDeadlineDidNotMove(t *testing.T) {
+	for name, tt := range map[string]struct {
+		payload  map[string]any
+		wantWarn bool
+	}{
+		"deadline did not move": {
+			payload:  map[string]any{"expires_at": "2026-04-14T22:56:00Z", "not_extended": true},
+			wantWarn: true,
+		},
+		"deadline moved": {
+			payload:  map[string]any{"expires_at": "2026-04-14T22:56:00Z", "not_extended": false},
+			wantWarn: false,
+		},
+		"server predating the field": {
+			payload:  map[string]any{"expires_at": "2026-04-14T22:56:00Z"},
+			wantWarn: false,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logged := &lockedBuffer{}
+			flags := log.Flags()
+			log.SetOutput(logged)
+			log.SetFlags(0)
+			t.Cleanup(func() {
+				log.SetOutput(os.Stderr)
+				log.SetFlags(flags)
+			})
+
+			serverConn, clientConn := wsPair(t)
+			drainBinaryFrames(t, clientConn)
+			drainBinaryFrames(t, serverConn)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go handleControlMessages(ctx, clientConn, &fakeTokenSource{token: "t"})
+
+			data, err := json.Marshal(tt.payload)
+			if err != nil {
+				t.Fatalf("marshal payload: %v", err)
+			}
+			if err := serverConn.SendControl(wsconn.ControlMessage{Type: "token_accepted", Data: data}); err != nil {
+				t.Fatalf("send token_accepted: %v", err)
+			}
+
+			// A warning is observed by waiting for it; silence can only be
+			// observed by waiting long enough that a warning would have
+			// arrived, so both cases wait the same way.
+			deadline := time.Now().Add(2 * time.Second)
+			for logged.String() == "" && time.Now().Before(deadline) {
+				time.Sleep(5 * time.Millisecond)
+			}
+			switch got := logged.String(); {
+			case tt.wantWarn && got == "":
+				t.Fatal("expected a warning that the deadline did not move, got none")
+			case !tt.wantWarn && got != "":
+				t.Fatalf("expected silence, got %q", got)
+			}
+		})
+	}
 }
 
 // TestHandleControlMessagesRefreshesOnTokenWarning verifies the client-side

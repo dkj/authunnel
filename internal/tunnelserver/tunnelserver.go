@@ -729,10 +729,22 @@ func manageTunnelLongevity(
 					drainTimer(tokenWarnTimer)
 					tokenWarnTimer = time.NewTimer(remaining / 2)
 				}
-				logger.Info("token_refresh_accepted_unchanged", slog.Time("expiry", connDeadline))
+				// Warn, not Info: a refresh that moves nothing is a condition
+				// an operator wants to see.
+				logger.Warn("token_refresh_accepted_unchanged", slog.Time("expiry", connDeadline))
+				// not_extended tells the client its refresh achieved nothing.
+				// It cannot work that out alone: access tokens are opaque to
+				// it, so without this it would read an acceptance as success.
+				// Stated negatively so that absence means "extended" — an
+				// older server omits the field, and a client decoding it into
+				// a bool then stays quiet rather than warning on every
+				// successful refresh.
 				enqueue(wsconn.ControlMessage{
 					Type: "token_accepted",
-					Data: mustMarshal(map[string]string{"expires_at": connDeadline.Format(time.RFC3339)}),
+					Data: mustMarshal(map[string]any{
+						"expires_at":   connDeadline.Format(time.RFC3339),
+						"not_extended": true,
+					}),
 				})
 				continue
 			}
