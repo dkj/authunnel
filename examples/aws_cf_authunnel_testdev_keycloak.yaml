@@ -107,7 +107,7 @@ Parameters:
   ExtraServerArgs:
     Description: >-
       Extra command-line arguments appended verbatim to authunnel-server on every
-      backend instance, e.g. "--expiry-grace 60s --max-connection-duration 8h".
+      backend instance, e.g. "--max-connection-duration 8h".
       Leave blank for none.
     Type: String
     Default: ''
