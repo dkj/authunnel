@@ -189,10 +189,8 @@ Resources:
           #!/bin/bash
           set -euxo pipefail
 
-          dnf install -y wget
-
           cd /opt
-          wget -O authunnel-server-linux-arm64 https://github.com/dkj/authunnel/releases/latest/download/authunnel-server-linux-arm64
+          curl -fsSL -o authunnel-server-linux-arm64 https://github.com/dkj/authunnel/releases/latest/download/authunnel-server-linux-arm64
           chmod +x /opt/authunnel-server-linux-arm64
 
           cat > /etc/systemd/system/authunnel-server.service <<'EOF'
