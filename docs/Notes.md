@@ -425,6 +425,12 @@ The control channel currently supports connection longevity management:
   extend the tunnel when the server signals token expiry.
 - **`token_accepted` / `token_rejected`** (server→client): confirmation of
   whether the refresh succeeded. Subject pinning prevents identity swaps.
+  `token_accepted` carries `expires_at`, and `not_extended: true` when the
+  refreshed token bore the expiry the tunnel already had — accepted, but
+  nothing moved. The field is stated negatively so that its absence means
+  "extended": a server that predates it omits it, and a client decoding it
+  stays quiet rather than warning on every successful refresh, so neither
+  side has to be upgraded in step with the other.
 - **`disconnect`** (server→client): sent immediately before server-initiated
   close, with a reason string.
 

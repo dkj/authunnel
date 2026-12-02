@@ -265,8 +265,8 @@ Connection longevity:
   --expiry-warning <duration>
                              Warning period before either longevity limit (env: EXPIRY_WARNING, default: 3m)
   --expiry-grace <duration>
-                             Grace period beyond token exp for providers that cache access tokens; the
-                             connection deadline becomes exp + grace (env: EXPIRY_GRACE, default: 0, max: 1h)
+                             Grace period beyond token exp, when a refresh cannot return a later exp;
+                             the connection deadline becomes exp + grace (env: EXPIRY_GRACE, default: 0, max: 1h)
 
 Admission and resource limits:
 
@@ -742,7 +742,7 @@ func parseServerConfig(args []string, getenv func(string) string) (serverConfig,
 		cfg.ExpiryWarning = d
 		return nil
 	})
-	fs.Func("expiry-grace", "Grace period beyond token exp for providers that cache access tokens (default: 0, max 1h)", func(value string) error {
+	fs.Func("expiry-grace", "Grace period beyond token exp, when a refresh cannot return a later exp (default: 0, max 1h)", func(value string) error {
 		d, err := time.ParseDuration(value)
 		if err != nil {
 			return err

@@ -80,7 +80,7 @@ Parameters:
   ExtraServerArgs:
     Description: >-
       Extra command-line arguments appended verbatim to authunnel-server, e.g.
-      "--expiry-grace 60s --max-connection-duration 8h". Leave blank for none.
+      "--max-connection-duration 8h". Leave blank for none.
     Type: String
     Default: ''
 

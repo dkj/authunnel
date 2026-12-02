@@ -818,7 +818,23 @@ func handleControlMessages(ctx context.Context, conn *wsconn.MultiplexConn, sour
 					log.Printf("failed to send refreshed token: %v", err)
 				}
 			case "token_accepted":
-				log.Println("server accepted refreshed token")
+				// Routine success is silent. It happens every token lifetime,
+				// and under ssh stderr is the user's interactive session, so
+				// the output is kept for warnings and failures.
+				//
+				// A refresh that moved nothing is not routine success. Access
+				// tokens are opaque to this client, so the server is the only
+				// party that can tell us the deadline did not move, and
+				// silence here would read as success. An older server omits
+				// the field, which decodes to false and keeps this quiet, so
+				// the two sides need not be upgraded together.
+				var payload struct {
+					NotExtended bool `json:"not_extended"`
+				}
+				_ = json.Unmarshal(msg.Data, &payload)
+				if payload.NotExtended {
+					log.Println("server accepted the token but the connection deadline did not move: the refresh may not have reached the provider, or the provider reissued the same token")
+				}
 			case "token_rejected":
 				var payload struct {
 					Reason string `json:"reason"`

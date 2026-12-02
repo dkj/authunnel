@@ -243,10 +243,12 @@ type LongevityConfig struct {
 	// server sends an expiry_warning control message to the client.
 	ExpiryWarning time.Duration
 	// ExpiryGrace extends the connection deadline beyond the access token's
-	// exp claim. This accommodates providers (e.g. Auth0) that cache access
-	// tokens and return the same one on refresh until the original expires.
-	// The grace window gives the client time to obtain a genuinely new token
-	// after the old one expires at the provider. Default: 0 (no grace).
+	// exp claim, buying the client time when a refresh cannot yet produce a
+	// later exp: a provider that reissues the same token until the original
+	// expires, or a client whose refresh never reached its token endpoint.
+	// Neither is established as the usual case — see the same-expiry arm in
+	// manageTunnelLongevity — and a deployment whose refreshes extend
+	// normally does not need this. Default: 0 (no grace).
 	ExpiryGrace time.Duration
 }
 
@@ -546,8 +548,7 @@ func manageTunnelLongevity(
 	}
 
 	// Token-expiry deadline (resettable via refresh). The connection deadline
-	// is token exp + grace, giving clients time to obtain a new token from
-	// providers that cache access tokens (e.g. Auth0).
+	// is token exp + grace; see ExpiryGrace for what that window is for.
 	var tokenExpiry time.Time  // raw exp claim from the current token
 	var connDeadline time.Time // tokenExpiry + grace — the actual enforcement point
 	var tokenWarnTimer, tokenDeadlineTimer *time.Timer
@@ -700,26 +701,50 @@ func manageTunnelLongevity(
 			}
 
 			if newExpiry.Equal(tokenExpiry) {
-				// Same expiry — common with providers like Auth0 that
-				// cache access tokens and return the same one until it
-				// expires. The token is valid, so accept it. The deadline
-				// timer is already correct. If we are already inside the
-				// warning window (the warning has fired), schedule a
-				// retry at remaining/2 so the client retries once the
-				// provider starts issuing genuinely new tokens. If the
-				// refresh arrived proactively (before the warning window),
-				// leave the existing warning timer untouched — rescheduling
-				// would pull the warning earlier than the configured lead
-				// time and cause unnecessary token churn.
+				// The refresh carried a token we already hold: valid, so
+				// accept it, but there is nothing to extend and the deadline
+				// timer is already correct.
+				//
+				// Two causes, indistinguishable from here: a provider that
+				// returns a cached access token until it expires, or a client
+				// whose refresh never reached its token endpoint and resent
+				// what it had. Neither is established as the usual one, so
+				// this arm must not assume either.
+				//
+				// Accept rather than reject. A rejection is terminal — the
+				// client logs the reason and has no recovery path — so the
+				// tunnel would die at the deadline. Accepting costs nothing
+				// and leaves the retry below.
+				//
+				// If we are already inside the warning window (the warning has
+				// fired), schedule a retry at remaining/2 so the client tries
+				// again — which recovers the deadline once a caching provider
+				// starts issuing genuinely new tokens, and is harmless when it
+				// never does. If the refresh arrived proactively (before the
+				// warning window), leave the existing warning timer untouched —
+				// rescheduling would pull the warning earlier than the
+				// configured lead time and cause unnecessary token churn.
 				remaining := time.Until(connDeadline)
 				if remaining > 0 && remaining <= cfg.ExpiryWarning {
 					drainTimer(tokenWarnTimer)
 					tokenWarnTimer = time.NewTimer(remaining / 2)
 				}
-				logger.Info("token_refresh_accepted_unchanged", slog.Time("expiry", connDeadline))
+				// Warn, not Info: a refresh that moves nothing is a condition
+				// an operator wants to see.
+				logger.Warn("token_refresh_accepted_unchanged", slog.Time("expiry", connDeadline))
+				// not_extended tells the client its refresh achieved nothing.
+				// It cannot work that out alone: access tokens are opaque to
+				// it, so without this it would read an acceptance as success.
+				// Stated negatively so that absence means "extended" — an
+				// older server omits the field, and a client decoding it into
+				// a bool then stays quiet rather than warning on every
+				// successful refresh.
 				enqueue(wsconn.ControlMessage{
 					Type: "token_accepted",
-					Data: mustMarshal(map[string]string{"expires_at": connDeadline.Format(time.RFC3339)}),
+					Data: mustMarshal(map[string]any{
+						"expires_at":   connDeadline.Format(time.RFC3339),
+						"not_extended": true,
+					}),
 				})
 				continue
 			}

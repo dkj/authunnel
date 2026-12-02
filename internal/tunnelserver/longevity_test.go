@@ -172,6 +172,12 @@ func TestTokenRefreshAccepted(t *testing.T) {
 	if diff := newExpiry.Sub(expiresAt).Abs(); diff > time.Second {
 		t.Fatalf("expires_at %v differs from expected %v by %v", expiresAt, newExpiry, diff)
 	}
+	// A genuine extension carries no not_extended, so a client reading the
+	// field as a bool stays silent. The decode above into map[string]string
+	// would already fail on a bool; this says so on purpose.
+	if _, present := data["not_extended"]; present {
+		t.Fatal("not_extended must be absent when the deadline moved")
+	}
 
 	// The tunnel should NOT be disconnected within 2.5s (the original expiry
 	// would have fired by now without the refresh).
@@ -585,6 +591,17 @@ func TestTokenRefreshAcceptsSameExpiry(t *testing.T) {
 	}
 	if msg.Type != "token_accepted" {
 		t.Fatalf("expected token_accepted, got %s", msg.Type)
+	}
+	// Accepted, but the client must be told the deadline did not move: it
+	// cannot work that out from an opaque access token.
+	var accepted struct {
+		NotExtended bool `json:"not_extended"`
+	}
+	if err := json.Unmarshal(msg.Data, &accepted); err != nil {
+		t.Fatalf("unmarshal token_accepted data: %v", err)
+	}
+	if !accepted.NotExtended {
+		t.Fatal("expected not_extended on an acceptance that extended nothing")
 	}
 }
 
