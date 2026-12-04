@@ -60,10 +60,12 @@ then `ssh isolated-host`. There is no other way to reach it.
 Every stack's `ClientCommand` output prints a ready-to-run one-line
 equivalent (`ssh -o ProxyCommand='authunnel-client ...' ec2-user@<IsolatedHostPrivateIp>`),
 with the stack's own values filled in and `<placeholders>` for anything it
-cannot know, such as a DNS name it does not manage or a client ID registered
-at an external issuer. The issuer is never one of them: every server
-publishes it in its protected-resource metadata, and the client discovers it
-whenever `--oidc-client-id` or `--oidc-issuer` is left out.
+cannot know, such as a client ID registered at an external issuer. The
+issuer is never one of them: every server publishes it in its
+protected-resource metadata, and the client discovers it whenever
+`--oidc-client-id` or `--oidc-issuer` is left out. The Keycloak and Cognito
+stacks also publish their client ID and everything else the login needs,
+so their commands are nearly flag-free.
 
 The exact flags depend on which stack you deployed, since each wires up the
 token audience differently:
@@ -73,12 +75,15 @@ token audience differently:
   matching `aud` by adding `--oidc-audience <the same TokenAudience value>`
   (the Auth0-style `audience` request parameter); omit it and the server
   rejects the token.
-- **Keycloak** — no extra flag needed. The imported realm's `authunnel-cli`
-  client has the audience mapper baked into its default client scope, so
-  every token already carries `aud=authunnel-server`.
-- **Cognito** — ignores `--oidc-audience` entirely. Use the flags from the
-  stack's `ClientCommand` (or `ClientInvocationHint`) output instead (`--oidc-resource`,
-  `--oidc-scopes`, `--oidc-redirect-port`); see the template header for why.
+- **Keycloak** — `--tunnel-url` is the only client flag. The servers
+  publish the client ID (`--client-id authunnel-cli`) and default scopes,
+  and the imported realm's audience mapper puts `aud=authunnel-server` in
+  every token.
+- **Cognito** — ignores the `audience` parameter entirely and binds `aud` to
+  the RFC 8707 `resource` parameter instead. The servers publish that
+  (`--client-resource`), the custom scope (`--client-default-scopes`) and
+  the client ID, so the client needs only `--tunnel-url` and the fixed
+  `--oidc-redirect-port`; see the template header for why.
 
 Four of the six stacks are **issuer-agnostic** — you point them at an
 OIDC provider you already have (Auth0, Okta, an existing Keycloak, ...) —
@@ -130,15 +135,16 @@ provider at all:
   the NLB topology plus a **Keycloak** instance acting as the OIDC issuer,
   with a working test realm imported inline. A second NLB TLS listener
   fronts Keycloak, so one certificate and DNS name serve both the tunnel and
-  the issuer. Works with the `authunnel-client` unmodified.
+  the issuer. The servers publish the realm's client ID, so clients need
+  only `--tunnel-url`.
 - [`aws_cf_authunnel_testdev_cognito.yaml`](aws_cf_authunnel_testdev_cognito.yaml) —
   the NLB topology plus **AWS Cognito** (fully managed) as the issuer: user
   pool, resource server, custom scope, managed login, and app client, all
   defined natively in CloudFormation. Cognito only sets an `aud` claim on
   access tokens when the authorization request carries an RFC 8707 `resource`
-  parameter, so this stack requires the client's `--oidc-resource` flag and a
-  fixed `--oidc-redirect-port`; the template header documents the full set of
-  Cognito-specific requirements.
+  parameter, so the servers publish that value for clients to send, and
+  clients still need a fixed `--oidc-redirect-port`; the template header
+  documents the full set of Cognito-specific requirements.
 
 ## Getting started
 
