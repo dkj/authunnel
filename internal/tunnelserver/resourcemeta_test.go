@@ -226,6 +226,7 @@ func TestPublishedWireKeysAreTheAgreedOnes(t *testing.T) {
 			Audience:                       "https://api.example",
 			ResourceIndicator:              "https://tunnel.example",
 			DefaultScopes:                  []string{"openid", "offline_access"},
+			RedirectPort:                   8000,
 		},
 	})
 	recorder, _ := fetchDocumentForTest(t, mux, authmeta.ProtectedResourcePath, nil)
@@ -238,10 +239,16 @@ func TestPublishedWireKeysAreTheAgreedOnes(t *testing.T) {
 		"resource", "authorization_servers", "bearer_methods_supported",
 		"authunnel_client_id", "authunnel_authorization_server_metadata_url",
 		"authunnel_audience", "authunnel_resource", "authunnel_default_scopes",
+		"authunnel_redirect_port",
 	} {
 		if _, ok := raw[key]; !ok {
 			t.Fatalf("published document is missing %q; keys were %v", key, slices.Sorted(maps.Keys(raw)))
 		}
+	}
+	// A JSON number, not a string: the client decodes into an int, and a quoted
+	// port would fail the whole document rather than just this hint.
+	if got := string(raw["authunnel_redirect_port"]); got != "8000" {
+		t.Fatalf("authunnel_redirect_port = %s, want the number 8000", got)
 	}
 	if _, ok := raw["scopes_supported"]; ok {
 		t.Fatal("scopes_supported must not be published: this server enforces no scope requirement, so it has no supported set to disclose; what it publishes is a recommendation for the request")

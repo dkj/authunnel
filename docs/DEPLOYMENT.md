@@ -95,6 +95,7 @@ For `X-Forwarded-Proto` and `X-Forwarded-Host` (used only by the WebSocket origi
 - `--client-default-scopes` or `CLIENT_DEFAULT_SCOPES` — space-delimited scopes clients should request when they configure none; a client's own `--oidc-scopes` wins. Include `offline_access` unless you want every `ssh` past the access token's lifetime to open a browser. Published as the extension field `authunnel_default_scopes`, not as `scopes_supported`. Under RFC 9728 §7.2 that registered field is the *protected resource* disclosing the scopes it supports, which is a different question from which of them a client should ask for — and authunnel discloses none there, because it enforces no scope requirement: a token is accepted on its signature, audience and standard claims, and its `scope` claim is never read. This flag is advice about the authorization request, which is what a client actually needs to know
 - `--client-audience` or `CLIENT_AUDIENCE` — value clients should send as the provider-specific `audience` authorization parameter (the Auth0 style)
 - `--client-resource` or `CLIENT_RESOURCE` — value clients should send as the RFC 8707 `resource` authorization parameter, for providers that bind the token `aud` to it (e.g. AWS Cognito). Set whichever of these two your IdP implements: this server knows what audience it requires, but not how yours wants it asked for, and a provider ignores the parameter it does not implement silently — producing a login that succeeds and a token this server then rejects
+- `--client-redirect-port` or `CLIENT_REDIRECT_PORT` — fixed loopback port clients should listen on for the OIDC callback, published as `authunnel_redirect_port`. RFC 8252 §7.3 asks an authorization server to accept a native client's loopback redirect on any port, but several match the registered callback URL exactly, port included (AWS Cognito, Auth0); set this to the port in the callback URL you registered, `http://127.0.0.1:<port>/callback`. 1024–65535; `0` (the default) publishes none and clients pick a random port. A client's own `--oidc-redirect-port` wins. Clients accept it from the tunnel server because it only moves their listener within `127.0.0.1`: a port that is already taken fails the login before any authorization request is made
 - `--no-resource-metadata` or `NO_RESOURCE_METADATA=true` — do not publish the protected-resource document, and omit the `resource_metadata` parameter from the `WWW-Authenticate` challenge — the challenge
   itself stays, since every `401` must carry one. Clients then need their own `--oidc-client-id` and either `--oidc-issuer` or `--oidc-metadata-url`. Setting any `--client-*` hint alongside this is a startup error, since nothing would publish it
 - `--listen-addr` or `LISTEN_ADDR` (default varies by TLS mode; see above)
@@ -237,6 +238,7 @@ has no room for but a client cannot start without:
 | `authunnel_authorization_server_metadata_url` | `--client-oidc-metadata-url`, else `--oidc-metadata-url` | `--oidc-metadata-url` |
 | `authunnel_audience` | `--client-audience` | `--oidc-audience` |
 | `authunnel_resource` | `--client-resource` | `--oidc-resource` |
+| `authunnel_redirect_port` | `--client-redirect-port` | `--oidc-redirect-port` |
 
 `resource` is derived per request rather than from a configured public URL. Under
 `--plaintext-behind-reverse-proxy` that means `X-Forwarded-Proto` and `X-Forwarded-Host` are
@@ -605,7 +607,7 @@ Once registered, publish the client ID and scopes from the server with `--client
 
 Some providers require an explicit audience/resource parameter on the authorization request before they will populate the access-token `aud` claim. The parameter name differs by provider: Auth0 custom APIs use `audience` (pass `--oidc-audience` on the client, or publish it with `--client-audience` on the server), while providers implementing RFC 8707 resource indicators — notably AWS Cognito — use `resource` (pass `--oidc-resource <url>` or publish `--client-resource <url>`, whose value becomes the `aud`). For Cognito also request the resource server's custom scope, e.g. `--oidc-scopes 'openid https://your-resource/tunnel'`, or publish it with `--client-default-scopes`.
 
-Some providers require an exact loopback callback URL instead of allowing a random local port. Use `--oidc-redirect-port` when you need to register a fixed callback URL in the IdP.
+Some providers require an exact loopback callback URL instead of allowing a random local port. Register a fixed callback URL in the IdP, then either publish its port from the server with `--client-redirect-port` or have each client pass `--oidc-redirect-port`.
 
 Some providers require extra configuration before `offline_access` can be requested successfully. When that is not configured, override the client with `--oidc-scopes openid` and rely on cached access tokens only.
 

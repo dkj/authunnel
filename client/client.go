@@ -165,7 +165,8 @@ Authentication:
                                  else openid offline_access)
     --oidc-cache <path>          Token cache path for managed OIDC login
     --oidc-no-browser            Print the authorization URL without opening a browser
-    --oidc-redirect-port <port>  Loopback port for OIDC callback; 0 = random port
+    --oidc-redirect-port <port>  Loopback port for OIDC callback; 0 = the tunnel server's published
+                                 port if any, else random
     --no-resource-metadata       Never read configuration from the tunnel server; --oidc-client-id
                                  and one of --oidc-issuer / --oidc-metadata-url are then required,
                                  and a missing one fails at startup rather than at first use
@@ -316,7 +317,7 @@ func parseClientConfig(args []string, getenv func(string) string) (clientConfig,
 	fs.StringVar(&cfg.OIDCScopes, "oidc-scopes", "", "Space-delimited OIDC scopes for managed login (default: the scopes the tunnel server publishes, else \"openid offline_access\")")
 	fs.StringVar(&cfg.OIDCCache, "oidc-cache", "", "Token cache path for managed OIDC login")
 	fs.BoolVar(&cfg.OIDCNoBrowser, "oidc-no-browser", false, "Print the OIDC authorization URL without attempting to open a browser")
-	fs.IntVar(&cfg.OIDCRedirectPort, "oidc-redirect-port", 0, "Loopback port for the OIDC callback listener; 0 chooses a random port")
+	fs.IntVar(&cfg.OIDCRedirectPort, "oidc-redirect-port", 0, "Loopback port for the OIDC callback listener; 0 uses the port the tunnel server publishes, if any, else a random one")
 	fs.BoolVar(&cfg.NoResourceMetadata, "no-resource-metadata", false,
 		"Do not read OIDC configuration from the tunnel server's protected-resource metadata; every value must then be passed as a flag")
 	fs.BoolVar(&cfg.InsecureOIDCIssuer, "insecure-oidc-issuer", false, "Allow non-HTTPS OIDC issuer and metadata URLs (development only; do not use in production)")
