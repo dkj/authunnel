@@ -588,6 +588,12 @@ Resources:
       SecurityGroups:
         - !Ref AuthunnelLoadBalancerSecurityGroup
       Subnets: !Ref PublicSubnetIds
+      # Every instance launches in the first subnet, so without cross-zone
+      # load balancing the NLB node in each other subnet has no targets and
+      # drops whatever DNS sends to its address.
+      LoadBalancerAttributes:
+        - Key: load_balancing.cross_zone.enabled
+          Value: 'true'
       Tags:
         - Key: Name
           Value: authunnel-lb
