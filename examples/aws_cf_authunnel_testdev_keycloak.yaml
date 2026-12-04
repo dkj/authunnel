@@ -419,7 +419,10 @@ Resources:
                     "temporary": false
                   }
                 ],
-                "requiredActions": []
+                "requiredActions": [],
+                "realmRoles": [
+                  "offline_access"
+                ]
               }
             ],
             "clientScopes": [
@@ -480,6 +483,9 @@ Resources:
                 },
                 "defaultClientScopes": [
                   "authunnel-audience"
+                ],
+                "optionalClientScopes": [
+                  "offline_access"
                 ]
               },
               {
