@@ -104,6 +104,17 @@ Parameters:
     AllowedPattern: '^[A-Za-z0-9!@#%^&*()_+=.,:;?~-]{8,64}$'
     ConstraintDescription: 8-64 chars from letters, digits, and common punctuation excluding quotes and backslash.
 
+  ServerBinaryUrl:
+    Description: >-
+      URL each authunnel-server instance downloads its linux-arm64 binary from
+      at first boot. The default is the latest GitHub release; override it to
+      test a build that is not released yet, for example a presigned S3 URL.
+      Fetched with curl over https, so treat it as trusted configuration.
+    Type: String
+    Default: https://github.com/dkj/authunnel/releases/latest/download/authunnel-server-linux-arm64
+    AllowedPattern: '^https://.+$'
+    ConstraintDescription: must be an https:// URL.
+
   ExtraServerArgs:
     Description: >-
       Extra command-line arguments appended verbatim to authunnel-server on every
@@ -295,7 +306,7 @@ Resources:
           set -euxo pipefail
 
           cd /opt
-          curl -fsSL -o authunnel-server-linux-arm64 https://github.com/dkj/authunnel/releases/latest/download/authunnel-server-linux-arm64
+          curl -fsSL -o authunnel-server-linux-arm64 "${ServerBinaryUrl}"
           chmod +x /opt/authunnel-server-linux-arm64
 
           cat > /etc/systemd/system/authunnel-server.service <<EOF
@@ -339,7 +350,7 @@ Resources:
           set -euxo pipefail
 
           cd /opt
-          curl -fsSL -o authunnel-server-linux-arm64 https://github.com/dkj/authunnel/releases/latest/download/authunnel-server-linux-arm64
+          curl -fsSL -o authunnel-server-linux-arm64 "${ServerBinaryUrl}"
           chmod +x /opt/authunnel-server-linux-arm64
 
           cat > /etc/systemd/system/authunnel-server.service <<EOF

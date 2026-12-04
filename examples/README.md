@@ -162,7 +162,10 @@ in a comment block at the top of the file — read that first. In brief:
    The three NLB stacks (generic, Keycloak, Cognito) also take the
    `PublicHostname` clients will use: the NLB terminates TLS without telling
    the servers, so they publish `https://<PublicHostname>/protected/tunnel`
-   as their `--resource-url` for client discovery to match.
+   as their `--resource-url` for client discovery to match. Every stack
+   downloads the latest released server by default; its `ServerBinaryUrl`
+   parameter points the instances at another linux-arm64 build instead,
+   such as an unreleased one uploaded to S3 behind a presigned URL.
 3. Point your DNS name at the stack's public address — `LoadBalancerDNS` for
    the NLB-fronted stacks, or `ElasticIp` for ACME-direct — the same step
    every stack needs, since the certificate (pre-issued or, for ACME-direct,
