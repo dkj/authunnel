@@ -65,7 +65,7 @@ issuer is never one of them: every server publishes it in its
 protected-resource metadata, and the client discovers it whenever
 `--oidc-client-id` or `--oidc-issuer` is left out. The Keycloak and Cognito
 stacks also publish their client ID and everything else the login needs,
-so their commands are nearly flag-free.
+so their commands need only `--tunnel-url`.
 
 The exact flags depend on which stack you deployed, since each wires up the
 token audience differently:
@@ -81,9 +81,10 @@ token audience differently:
   every token.
 - **Cognito** — ignores the `audience` parameter entirely and binds `aud` to
   the RFC 8707 `resource` parameter instead. The servers publish that
-  (`--client-resource`), the custom scope (`--client-default-scopes`) and
-  the client ID, so the client needs only `--tunnel-url` and the fixed
-  `--oidc-redirect-port`; see the template header for why.
+  (`--client-resource`), the custom scope (`--client-default-scopes`), the
+  fixed callback port Cognito requires (`--client-redirect-port`) and the
+  client ID, so the client needs only `--tunnel-url`; see the template
+  header for why.
 
 Four of the six stacks are **issuer-agnostic** — you point them at an
 OIDC provider you already have (Auth0, Okta, an existing Keycloak, ...) —
@@ -142,8 +143,8 @@ provider at all:
   pool, resource server, custom scope, managed login, and app client, all
   defined natively in CloudFormation. Cognito only sets an `aud` claim on
   access tokens when the authorization request carries an RFC 8707 `resource`
-  parameter, so the servers publish that value for clients to send, and
-  clients still need a fixed `--oidc-redirect-port`; the template header
+  parameter, so the servers publish that value for clients to send, along
+  with the fixed callback port Cognito matches exactly; the template header
   documents the full set of Cognito-specific requirements.
 
 ## Getting started
