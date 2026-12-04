@@ -85,15 +85,16 @@ type serverConfig struct {
 	// client hints — even though any client holding a token already knows the
 	// issuer, and a public client ID is not a credential.
 	NoResourceMetadata bool
-	// ClientID, ClientDefaultScopes, ClientAudience and ClientResource are hints
-	// published in that document, each standing in for exactly one client flag
-	// so a client can run with --tunnel-url alone. All optional; a hint that is
-	// not set is not published, and the client falls back to its own default or
-	// its own flag.
+	// ClientID, ClientDefaultScopes, ClientAudience, ClientResource and
+	// ClientRedirectPort are hints published in that document, each standing in
+	// for exactly one client flag so a client can run with --tunnel-url alone. All
+	// optional; a hint that is not set (or, for the port, is zero) is not
+	// published, and the client falls back to its own default or its own flag.
 	ClientID            string
 	ClientDefaultScopes []string
 	ClientAudience      string
 	ClientResource      string
+	ClientRedirectPort  int
 	// ResourceURL is the externally visible *base* identifier of this tunnel endpoint —
 	// no query, which comes from each request — published after syntax normalisation.
 	// Needed only where a reverse proxy rewrites the path, so the identifier a client
@@ -229,6 +230,11 @@ Client configuration published to clients (RFC 9728 protected-resource metadata)
                              providers that bind the token 'aud' to it, e.g. AWS Cognito (env:
                              CLIENT_RESOURCE). Set whichever of these two your IdP implements: it
                              knows what audience it requires, not how yours wants it requested.
+  --client-redirect-port <port>
+                             Fixed loopback port clients should listen on for the OIDC callback (env:
+                             CLIENT_REDIRECT_PORT), for IdPs that match the registered callback URL
+                             exactly, port included (e.g. AWS Cognito, Auth0). 1024-65535; 0 publishes
+                             none. A client's own --oidc-redirect-port wins.
   --client-oidc-metadata-url <url>
                              Authorization server metadata document URL published to *clients* (env:
                              CLIENT_OIDC_METADATA_URL). Defaults to --oidc-metadata-url, which is
@@ -520,6 +526,13 @@ func parseServerConfig(args []string, getenv func(string) string) (serverConfig,
 	if scopes := getenv("CLIENT_DEFAULT_SCOPES"); scopes != "" {
 		cfg.ClientDefaultScopes = strings.Fields(scopes)
 	}
+	if v := getenv("CLIENT_REDIRECT_PORT"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return cfg, fmt.Errorf("CLIENT_REDIRECT_PORT: %w", err)
+		}
+		cfg.ClientRedirectPort = n
+	}
 	if getenv("ALLOW_OPEN_EGRESS") == "true" {
 		cfg.AllowOpenEgress = true
 	}
@@ -678,6 +691,16 @@ func parseServerConfig(args []string, getenv func(string) string) (serverConfig,
 		"Value clients should send as the RFC 8707 'resource' authorization parameter (env: CLIENT_RESOURCE)")
 	fs.BoolVar(&cfg.NoResourceMetadata, "no-resource-metadata", cfg.NoResourceMetadata,
 		"Do not publish RFC 9728 protected-resource metadata, and drop the resource_metadata parameter from the WWW-Authenticate challenge; the challenge itself remains (env: NO_RESOURCE_METADATA=true)")
+	// Range-checked with the other hints in ResourceMetadataConfig.Validate, so the
+	// flag and CLIENT_REDIRECT_PORT get one rule and one message.
+	fs.Func("client-redirect-port", "Fixed loopback port clients should listen on for the OIDC callback, for IdPs that match the registered callback URL exactly, port included; 0 publishes none and a client's own --oidc-redirect-port wins (env: CLIENT_REDIRECT_PORT)", func(value string) error {
+		n, err := strconv.Atoi(value)
+		if err != nil {
+			return err
+		}
+		cfg.ClientRedirectPort = n
+		return nil
+	})
 	fs.Func("client-default-scopes", "Space-delimited scopes clients should request when they configure none, published to clients; a client's own --oidc-scopes wins (env: CLIENT_DEFAULT_SCOPES)", func(value string) error {
 		cfg.ClientDefaultScopes = strings.Fields(value)
 		return nil
@@ -1042,6 +1065,7 @@ func parseServerConfig(args []string, getenv func(string) string) (serverConfig,
 			{"--client-default-scopes", strings.Join(cfg.ClientDefaultScopes, " ")},
 			{"--client-audience", cfg.ClientAudience},
 			{"--client-resource", cfg.ClientResource},
+			{"--client-redirect-port", redirectPortFlagValue(cfg.ClientRedirectPort)},
 			// Not --oidc-metadata-url, which this server also uses itself and so
 			// remains meaningful with publishing off. This one is publication only.
 			{"--client-oidc-metadata-url", cfg.ClientOIDCMetadataURL},
@@ -1076,7 +1100,17 @@ func (cfg serverConfig) resourceMetadata() *tunnelserver.ResourceMetadataConfig 
 		Audience:                       cfg.ClientAudience,
 		ResourceIndicator:              cfg.ClientResource,
 		DefaultScopes:                  cfg.ClientDefaultScopes,
+		RedirectPort:                   cfg.ClientRedirectPort,
 	}
+}
+
+// redirectPortFlagValue renders the port for the "nothing would publish it" check,
+// where zero means unset.
+func redirectPortFlagValue(port int) string {
+	if port == 0 {
+		return ""
+	}
+	return strconv.Itoa(port)
 }
 
 func checkACMECacheDir(dir string) error {

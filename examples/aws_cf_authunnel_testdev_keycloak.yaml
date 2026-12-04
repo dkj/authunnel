@@ -104,6 +104,17 @@ Parameters:
     AllowedPattern: '^[A-Za-z0-9!@#%^&*()_+=.,:;?~-]{8,64}$'
     ConstraintDescription: 8-64 chars from letters, digits, and common punctuation excluding quotes and backslash.
 
+  ServerBinaryUrl:
+    Description: >-
+      URL each authunnel-server instance downloads its linux-arm64 binary from
+      at first boot. The default is the latest GitHub release; override it to
+      test a build that is not released yet, for example a presigned S3 URL.
+      Fetched with curl over https, so treat it as trusted configuration.
+    Type: String
+    Default: https://github.com/dkj/authunnel/releases/latest/download/authunnel-server-linux-arm64
+    AllowedPattern: '^https://.+$'
+    ConstraintDescription: must be an https:// URL.
+
   ExtraServerArgs:
     Description: >-
       Extra command-line arguments appended verbatim to authunnel-server on every
@@ -295,7 +306,7 @@ Resources:
           set -euxo pipefail
 
           cd /opt
-          curl -fsSL -o authunnel-server-linux-arm64 https://github.com/dkj/authunnel/releases/latest/download/authunnel-server-linux-arm64
+          curl -fsSL -o authunnel-server-linux-arm64 "${ServerBinaryUrl}"
           chmod +x /opt/authunnel-server-linux-arm64
 
           cat > /etc/systemd/system/authunnel-server.service <<EOF
@@ -307,7 +318,7 @@ Resources:
           [Service]
           Type=simple
           WorkingDirectory=/opt
-          ExecStart=/opt/authunnel-server-linux-arm64 --log-level debug --plaintext-behind-reverse-proxy --allow-open-egress --no-ip-block --oidc-issuer=https://${PublicHostname}:${KeycloakTlsPort}/realms/authunnel --token-audience=authunnel-server ${ExtraServerArgs}
+          ExecStart=/opt/authunnel-server-linux-arm64 --log-level debug --plaintext-behind-reverse-proxy --allow-open-egress --no-ip-block --oidc-issuer=https://${PublicHostname}:${KeycloakTlsPort}/realms/authunnel --token-audience=authunnel-server --client-id=authunnel-cli "--client-default-scopes=openid offline_access" --resource-url=https://${PublicHostname}/protected/tunnel ${ExtraServerArgs}
           Restart=always
           RestartSec=5
           StandardOutput=journal
@@ -339,7 +350,7 @@ Resources:
           set -euxo pipefail
 
           cd /opt
-          curl -fsSL -o authunnel-server-linux-arm64 https://github.com/dkj/authunnel/releases/latest/download/authunnel-server-linux-arm64
+          curl -fsSL -o authunnel-server-linux-arm64 "${ServerBinaryUrl}"
           chmod +x /opt/authunnel-server-linux-arm64
 
           cat > /etc/systemd/system/authunnel-server.service <<EOF
@@ -351,7 +362,7 @@ Resources:
           [Service]
           Type=simple
           WorkingDirectory=/opt
-          ExecStart=/opt/authunnel-server-linux-arm64 --log-level debug --plaintext-behind-reverse-proxy --allow-open-egress --no-ip-block --oidc-issuer=https://${PublicHostname}:${KeycloakTlsPort}/realms/authunnel --token-audience=authunnel-server ${ExtraServerArgs}
+          ExecStart=/opt/authunnel-server-linux-arm64 --log-level debug --plaintext-behind-reverse-proxy --allow-open-egress --no-ip-block --oidc-issuer=https://${PublicHostname}:${KeycloakTlsPort}/realms/authunnel --token-audience=authunnel-server --client-id=authunnel-cli "--client-default-scopes=openid offline_access" --resource-url=https://${PublicHostname}/protected/tunnel ${ExtraServerArgs}
           Restart=always
           RestartSec=5
           StandardOutput=journal
@@ -419,7 +430,10 @@ Resources:
                     "temporary": false
                   }
                 ],
-                "requiredActions": []
+                "requiredActions": [],
+                "realmRoles": [
+                  "offline_access"
+                ]
               }
             ],
             "clientScopes": [
@@ -480,6 +494,9 @@ Resources:
                 },
                 "defaultClientScopes": [
                   "authunnel-audience"
+                ],
+                "optionalClientScopes": [
+                  "offline_access"
                 ]
               },
               {
@@ -588,6 +605,12 @@ Resources:
       SecurityGroups:
         - !Ref AuthunnelLoadBalancerSecurityGroup
       Subnets: !Ref PublicSubnetIds
+      # Every instance launches in the first subnet, so without cross-zone
+      # load balancing the NLB node in each other subnet has no targets and
+      # drops whatever DNS sends to its address.
+      LoadBalancerAttributes:
+        - Key: load_balancing.cross_zone.enabled
+          Value: 'true'
       Tags:
         - Key: Name
           Value: authunnel-lb
@@ -710,6 +733,15 @@ Outputs:
     Value: !Ref AuthunnelLoadBalancerSecurityGroup
     Export:
       Name: !Sub ${AWS::StackName}-LoadBalancerSecurityGroupId
+
+  ClientCommand:
+    Description: >-
+      Example ssh command that reaches the isolated host through the tunnel.
+      The servers publish the issuer, client ID and default scopes in their
+      protected-resource metadata, and the realm's audience mapper sets the
+      token audience, so the tunnel URL is the only client flag.
+    Value: !Sub >-
+      ssh -o ProxyCommand='authunnel-client --tunnel-url https://${PublicHostname}/protected/tunnel --proxycommand %h %p' ec2-user@${AuthunnelIsolatedHost.PrivateIp}
 
   IsolatedHostInstanceId:
     Description: Instance ID of the isolated backend host (reachable only via an authunnel tunnel)

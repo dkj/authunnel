@@ -61,11 +61,16 @@ type ResourceMetadataConfig struct {
 	// endpoint reads no metadata document itself while its clients still need one. See
 	// serverConfig.ClientOIDCMetadataURL.
 	AuthorizationServerMetadataURL string
-	// ClientID, Audience, ResourceIndicator and DefaultScopes are the optional hints.
+	// ClientID, Audience, ResourceIndicator, DefaultScopes and RedirectPort are the
+	// optional hints.
 	ClientID          string
 	Audience          string
 	ResourceIndicator string
 	DefaultScopes     []string
+	// RedirectPort is the fixed loopback callback port to publish, from
+	// --client-redirect-port; zero publishes none. See the RedirectPort field
+	// comment on authmeta.ProtectedResource for why taking it is safe for a client.
+	RedirectPort int
 }
 
 // Validate checks the hints at startup so a malformed value fails for the
@@ -117,6 +122,11 @@ func (c *ResourceMetadataConfig) Validate() error {
 			return fmt.Errorf("--client-resource: %w", err)
 		}
 	}
+	if c.RedirectPort != 0 {
+		if err := authmeta.ValidateRedirectPort(c.RedirectPort); err != nil {
+			return fmt.Errorf("--client-redirect-port: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -133,6 +143,7 @@ func (c *ResourceMetadataConfig) document(r *http.Request, trustForwardedProto b
 		AuthorizationServerMetadataURL: c.AuthorizationServerMetadataURL,
 		Audience:                       c.Audience,
 		ResourceIndicator:              c.ResourceIndicator,
+		RedirectPort:                   c.RedirectPort,
 	}
 }
 

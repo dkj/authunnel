@@ -150,6 +150,13 @@ type managedOIDCTokenSource struct {
 	cachePath       string
 	noBrowser       bool
 	redirectPort    int
+	// publishedRedirectPort is the tunnel server's authunnel_redirect_port, recorded
+	// only when redirectPort is unset — a configured port wins, as for every hint.
+	// Kept apart from redirectPort, rather than written into it, so the one place
+	// that binds the listener can say which of the two chose the port. Not part of
+	// the cache identity: it decides where this machine listens, not where a
+	// credential is sent.
+	publishedRedirectPort int
 	// httpClient is the base for every fetch this source makes, and nothing reassigns
 	// it: each policy wrapper applies to *this* client, never to another wrapper's
 	// output. See authhttp.RefuseInternalAddresses for why that is a requirement.
@@ -366,7 +373,7 @@ func (s *managedOIDCTokenSource) TokenAfterRejection(ctx context.Context, reject
 	// Forget everything resolution produced. Memoised values are what make the
 	// rest of an invocation cheap; here they are precisely what must not be
 	// trusted, since the server has just told us they are wrong.
-	s.effective, s.discovery = nil, oauth2.Endpoint{}
+	s.effective, s.discovery, s.publishedRedirectPort = nil, oauth2.Endpoint{}, 0
 	if err := s.resolve(ctx); err != nil {
 		return "", err
 	}
@@ -613,6 +620,15 @@ func (s *managedOIDCTokenSource) applyResourceMetadata(ctx context.Context, iden
 			return fmt.Errorf("%s: %w", hint.label, err)
 		}
 		*hint.target = hint.published
+	}
+	// Judged only when it will be used, as for the metadata URL below: a client
+	// with its own --oidc-redirect-port must not fail on a published port it was
+	// going to ignore.
+	if s.redirectPort == 0 && document.RedirectPort != 0 {
+		if err := authmeta.ValidateRedirectPort(document.RedirectPort); err != nil {
+			return fmt.Errorf("authunnel_redirect_port: %w", err)
+		}
+		s.publishedRedirectPort = document.RedirectPort
 	}
 	return s.adoptMetadataURL(ctx, identity, document.AuthorizationServerMetadataURL)
 }
@@ -969,12 +985,19 @@ func (s *managedOIDCTokenSource) interactiveToken(ctx context.Context) (*oauth2.
 	if err := s.resolve(ctx); err != nil {
 		return nil, err
 	}
-	listenAddr := "127.0.0.1:0"
-	if s.redirectPort != 0 {
-		listenAddr = net.JoinHostPort("127.0.0.1", strconv.Itoa(s.redirectPort))
+	// Always 127.0.0.1, whoever chose the port: a published port moves the
+	// listener within loopback and nowhere else. It is bound before the
+	// authorization URL exists, so a port that is taken fails the login here,
+	// before any authorization request is made.
+	port, portSource := s.redirectPort, "--oidc-redirect-port"
+	if port == 0 && s.publishedRedirectPort != 0 {
+		port, portSource = s.publishedRedirectPort, "the tunnel server's authunnel_redirect_port; --oidc-redirect-port overrides it"
 	}
-	listener, err := net.Listen("tcp", listenAddr)
+	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {
+		if port != 0 {
+			return nil, fmt.Errorf("listen for OIDC callback on port %d (from %s): %w", port, portSource, err)
+		}
 		return nil, fmt.Errorf("listen for OIDC callback: %w", err)
 	}
 	defer listener.Close()

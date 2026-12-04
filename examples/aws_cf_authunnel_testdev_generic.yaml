@@ -21,6 +21,17 @@ Parameters:
     AllowedPattern: '^arn:aws[a-zA-Z-]*:acm:[a-z0-9-]+:[0-9]{12}:certificate/.+$'
     ConstraintDescription: must be a valid ACM certificate ARN.
 
+  PublicHostname:
+    Description: >-
+      Public DNS name clients use for the tunnel: it must resolve to the NLB
+      (see the LoadBalancerDNS output; create the record after the stack is
+      created) and be covered by CertificateArn. The servers publish
+      https://<this>/protected/tunnel as their --resource-url, since behind
+      the NLB's TLS listener they cannot see the scheme or name clients used.
+    Type: String
+    AllowedPattern: '^[a-zA-Z0-9.-]+$'
+    ConstraintDescription: must be a bare DNS hostname, no scheme or path.
+
   OidcIssuer:
     Description: OIDC issuer URL passed to authunnel-server
     Type: String
@@ -31,6 +42,40 @@ Parameters:
     Type: String
     Default: https://authunnel.nowhere/api
 
+  ClientId:
+    Description: >-
+      Public client ID registered at OidcIssuer for authunnel. When set, the
+      servers publish it in their protected-resource metadata (CLIENT_ID), so
+      clients need no --oidc-client-id. Leave blank to have clients supply it.
+    Type: String
+    Default: ''
+    AllowedPattern: '^[A-Za-z0-9._~:/@+=-]*$'
+    ConstraintDescription: letters, digits and ._~:/@+=- only.
+
+  RedirectPort:
+    Description: >-
+      Fixed loopback callback port to publish (CLIENT_REDIRECT_PORT), for an
+      IdP that matches the registered callback URL exactly, port included, as
+      Auth0 does: set it to the port in http://127.0.0.1:<port>/callback. 0
+      publishes none and clients use a random port. Otherwise 1024-65535; the
+      server refuses anything else at startup. Needs a server newer than v6.1.0
+      (see ServerBinaryUrl); older ones ignore it.
+    Type: Number
+    Default: 0
+    MinValue: 0
+    MaxValue: 65535
+
+  ServerBinaryUrl:
+    Description: >-
+      URL each authunnel-server instance downloads its linux-arm64 binary from
+      at first boot. The default is the latest GitHub release; override it to
+      test a build that is not released yet, for example a presigned S3 URL.
+      Fetched with curl over https, so treat it as trusted configuration.
+    Type: String
+    Default: https://github.com/dkj/authunnel/releases/latest/download/authunnel-server-linux-arm64
+    AllowedPattern: '^https://.+$'
+    ConstraintDescription: must be an https:// URL.
+
   ExtraServerArgs:
     Description: >-
       Extra command-line arguments appended verbatim to authunnel-server on every
@@ -38,6 +83,9 @@ Parameters:
       Leave blank for none.
     Type: String
     Default: ''
+
+Conditions:
+  HasClientId: !Not [!Equals [!Ref ClientId, '']]
 
 Resources:
   # Security Group for the internet-facing Network Load Balancer.
@@ -168,7 +216,7 @@ Resources:
           set -euxo pipefail
 
           cd /opt
-          curl -fsSL -o authunnel-server-linux-arm64 https://github.com/dkj/authunnel/releases/latest/download/authunnel-server-linux-arm64
+          curl -fsSL -o authunnel-server-linux-arm64 "${ServerBinaryUrl}"
           chmod +x /opt/authunnel-server-linux-arm64
 
           cat > /etc/systemd/system/authunnel-server.service <<'EOF'
@@ -180,7 +228,15 @@ Resources:
           [Service]
           Type=simple
           WorkingDirectory=/opt
-          ExecStart=/opt/authunnel-server-linux-arm64 --log-level debug --plaintext-behind-reverse-proxy --allow-open-egress --no-ip-block --oidc-issuer=${OidcIssuer} --token-audience=${TokenAudience} ${ExtraServerArgs}
+          # Published client hints, as environment variables rather than flags so
+          # that the defaults (blank, 0) publish nothing and still start a server
+          # release that predates CLIENT_REDIRECT_PORT. TokenAudience is always
+          # published as the audience parameter; a provider that does not use
+          # it ignores it.
+          Environment="CLIENT_ID=${ClientId}"
+          Environment="CLIENT_AUDIENCE=${TokenAudience}"
+          Environment="CLIENT_REDIRECT_PORT=${RedirectPort}"
+          ExecStart=/opt/authunnel-server-linux-arm64 --log-level debug --plaintext-behind-reverse-proxy --allow-open-egress --no-ip-block --oidc-issuer=${OidcIssuer} --token-audience=${TokenAudience} --resource-url=https://${PublicHostname}/protected/tunnel ${ExtraServerArgs}
           Restart=always
           RestartSec=5
           StandardOutput=journal
@@ -212,7 +268,7 @@ Resources:
           set -euxo pipefail
 
           cd /opt
-          curl -fsSL -o authunnel-server-linux-arm64 https://github.com/dkj/authunnel/releases/latest/download/authunnel-server-linux-arm64
+          curl -fsSL -o authunnel-server-linux-arm64 "${ServerBinaryUrl}"
           chmod +x /opt/authunnel-server-linux-arm64
 
           cat > /etc/systemd/system/authunnel-server.service <<'EOF'
@@ -224,7 +280,15 @@ Resources:
           [Service]
           Type=simple
           WorkingDirectory=/opt
-          ExecStart=/opt/authunnel-server-linux-arm64 --log-level debug --plaintext-behind-reverse-proxy --allow-open-egress --no-ip-block --oidc-issuer=${OidcIssuer} --token-audience=${TokenAudience} ${ExtraServerArgs}
+          # Published client hints, as environment variables rather than flags so
+          # that the defaults (blank, 0) publish nothing and still start a server
+          # release that predates CLIENT_REDIRECT_PORT. TokenAudience is always
+          # published as the audience parameter; a provider that does not use
+          # it ignores it.
+          Environment="CLIENT_ID=${ClientId}"
+          Environment="CLIENT_AUDIENCE=${TokenAudience}"
+          Environment="CLIENT_REDIRECT_PORT=${RedirectPort}"
+          ExecStart=/opt/authunnel-server-linux-arm64 --log-level debug --plaintext-behind-reverse-proxy --allow-open-egress --no-ip-block --oidc-issuer=${OidcIssuer} --token-audience=${TokenAudience} --resource-url=https://${PublicHostname}/protected/tunnel ${ExtraServerArgs}
           Restart=always
           RestartSec=5
           StandardOutput=journal
@@ -273,6 +337,12 @@ Resources:
       SecurityGroups:
         - !Ref AuthunnelLoadBalancerSecurityGroup
       Subnets: !Ref PublicSubnetIds
+      # Every instance launches in the first subnet, so without cross-zone
+      # load balancing the NLB node in each other subnet has no targets and
+      # drops whatever DNS sends to its address.
+      LoadBalancerAttributes:
+        - Key: load_balancing.cross_zone.enabled
+          Value: 'true'
       Tags:
         - Key: Name
           Value: authunnel-lb
@@ -333,6 +403,19 @@ Outputs:
     Value: !Ref AuthunnelLoadBalancerSecurityGroup
     Export:
       Name: !Sub ${AWS::StackName}-LoadBalancerSecurityGroupId
+
+  ClientCommand:
+    Description: >-
+      Example ssh command that reaches the isolated host through the tunnel.
+      Needs PublicHostname pointing at LoadBalancerDNS. The servers publish the issuer, TokenAudience as the audience
+      parameter, and ClientId and RedirectPort when set. With ClientId blank,
+      replace <client-id> with the public client registered at OidcIssuer.
+    Value: !If
+      - HasClientId
+      - !Sub >-
+          ssh -o ProxyCommand='authunnel-client --tunnel-url https://${PublicHostname}/protected/tunnel --proxycommand %h %p' ec2-user@${AuthunnelIsolatedHost.PrivateIp}
+      - !Sub >-
+          ssh -o ProxyCommand='authunnel-client --tunnel-url https://${PublicHostname}/protected/tunnel --oidc-client-id <client-id> --proxycommand %h %p' ec2-user@${AuthunnelIsolatedHost.PrivateIp}
 
   IsolatedHostInstanceId:
     Description: Instance ID of the isolated backend host (reachable only via an authunnel tunnel)

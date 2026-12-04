@@ -106,12 +106,15 @@ func TestKeycloakProxyCommandManagedOIDCE2E(t *testing.T) {
 	wsHTTPClient.Timeout = 10 * time.Second
 
 	browserCalls := 0
+	// The client's own default scopes, not a narrower "openid": offline_access
+	// is what a real client requests, and it needs both an optional client scope
+	// and a user role in the realm. Pinning "openid" here hid the absence of both.
 	cfg := clientConfig{
 		AuthMode:         authModeOIDC,
 		OIDCIssuer:       issuer,
 		OIDCClientID:     clientID,
 		OIDCAudience:     audience,
-		OIDCScopes:       normalizeScopes("openid"),
+		OIDCScopes:       normalizeScopes(defaultOIDCScopes),
 		OIDCCache:        cachePath,
 		OIDCRedirectPort: freeLoopbackPortForTest(t),
 		TunnelURL:        server.URL + "/protected/tunnel",

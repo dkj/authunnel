@@ -78,6 +78,21 @@ type ProtectedResource struct {
 	// the parameter it does not implement silently, producing a login that
 	// succeeds and a token this server then rejects.
 	ResourceIndicator string `json:"authunnel_resource,omitempty"`
+	// RedirectPort is the fixed loopback port a client should listen on for the
+	// authorization callback. Zero, and absent on the wire, means any port.
+	//
+	// It exists because RFC 8252 §7.3 asks authorization servers to accept a
+	// native client's loopback redirect on any port, and several do not: AWS
+	// Cognito and Auth0 match the registered callback URL exactly, port
+	// included. The operator who registered that URL knows the port; publishing
+	// it spares every client a flag whose value it cannot work out.
+	//
+	// Safe to take from the tunnel server because the choice is only a port: the
+	// client listens on 127.0.0.1 and nowhere else, whoever picked the number.
+	// The worst a hostile value can do is name a port that is already in use, and
+	// the login then fails before any authorization request is made — no worse
+	// than the tunnel server refusing the connection, which it can always do.
+	RedirectPort int `json:"authunnel_redirect_port,omitempty"`
 }
 
 // AuthorizationServer returns the issuer a client should use, or "" when the
@@ -366,6 +381,22 @@ func ValidateResourceIndicator(resource string) error {
 	u, err := url.Parse(resource)
 	if err != nil || !u.IsAbs() {
 		return fmt.Errorf("resource indicator %q must be an absolute URI, for example https://api.example (RFC 8707)", resource)
+	}
+	return nil
+}
+
+// minRedirectPort is the lowest fixed callback port a client accepts. Below it a
+// port is privileged, and the client cannot bind one after capability hardening.
+const minRedirectPort = 1024
+
+// ValidateRedirectPort applies the rule the client's --oidc-redirect-port flag
+// enforces to a fixed callback port: 1024 to 65535. Zero means "no fixed port"
+// and is not passed here. Shared by the server, which validates the hint it is
+// configured to publish, and the client, which validates the hint it receives —
+// a value that arrives by discovery is held to the same rule as one typed by hand.
+func ValidateRedirectPort(port int) error {
+	if port < minRedirectPort || port > 65535 {
+		return fmt.Errorf("redirect port %d must be between %d and 65535; low ports are unavailable after capability hardening", port, minRedirectPort)
 	}
 	return nil
 }

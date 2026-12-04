@@ -69,6 +69,7 @@ func TestClientHintsReadFlagsAndEnv(t *testing.T) {
 		"--client-default-scopes", "openid offline_access",
 		"--client-audience", "https://api.example",
 		"--client-resource", "https://tunnel.example",
+		"--client-redirect-port", "8000",
 	), func(string) string { return "" })
 	if err != nil {
 		t.Fatalf("parseServerConfig: %v", err)
@@ -83,12 +84,16 @@ func TestClientHintsReadFlagsAndEnv(t *testing.T) {
 	if metadata.Audience != "https://api.example" || metadata.ResourceIndicator != "https://tunnel.example" {
 		t.Fatalf("audience hints = %q / %q", metadata.Audience, metadata.ResourceIndicator)
 	}
+	if metadata.RedirectPort != 8000 {
+		t.Fatalf("RedirectPort = %d", metadata.RedirectPort)
+	}
 
 	env := map[string]string{
 		"CLIENT_ID":             "env-cli",
 		"CLIENT_DEFAULT_SCOPES": "openid",
 		"CLIENT_AUDIENCE":       "https://env-api.example",
 		"CLIENT_RESOURCE":       "https://env-tunnel.example",
+		"CLIENT_REDIRECT_PORT":  "12121",
 	}
 	cfg, err = parseServerConfig(metadataServerArgs(), func(key string) string { return env[key] })
 	if err != nil {
@@ -100,6 +105,9 @@ func TestClientHintsReadFlagsAndEnv(t *testing.T) {
 	}
 	if metadata.Audience != "https://env-api.example" || metadata.ResourceIndicator != "https://env-tunnel.example" {
 		t.Fatalf("env audience hints not applied: %+v", metadata)
+	}
+	if metadata.RedirectPort != 12121 {
+		t.Fatalf("env redirect port not applied: %+v", metadata)
 	}
 }
 
@@ -267,6 +275,7 @@ func TestClientHintsRejectedWithoutPublishing(t *testing.T) {
 		{"--client-default-scopes", "openid"},
 		{"--client-audience", "https://api.example"},
 		{"--client-resource", "https://tunnel.example"},
+		{"--client-redirect-port", "8000"},
 		// Publication-only, so with publishing off it can do nothing at all. Note
 		// --oidc-metadata-url is deliberately absent from this list: that one also
 		// drives this server's own validation, so it stays meaningful either way.
@@ -296,6 +305,9 @@ func TestMalformedClientHintsFailAtStartup(t *testing.T) {
 		"scope with a quote":       {"--client-default-scopes", `openid "profile"`},
 		"resource with fragment":   {"--client-resource", "https://api.example#frag"},
 		"relative resource":        {"--client-resource", "/api"},
+		"privileged redirect port": {"--client-redirect-port", "80"},
+		"redirect port too large":  {"--client-redirect-port", "65536"},
+		"negative redirect port":   {"--client-redirect-port", "-1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := parseServerConfig(metadataServerArgs(hint...), func(string) string { return "" })

@@ -5,28 +5,35 @@ Description: >-
   issuer. No identity-provider EC2 instance is deployed.
 
 # ===========================================================================
-# READ THIS FIRST - authunnel client flags required for Cognito
+# READ THIS FIRST - what a client needs for Cognito, and who supplies it
 # ===========================================================================
-# Unlike the Keycloak variant (aws_cf_authunnel_testdev_keycloak.yaml), this
-# stack needs two extra client flags (both supported natively; no code change):
+# Unlike the Keycloak variant (aws_cf_authunnel_testdev_keycloak.yaml), a
+# Cognito client needs two extra settings. The servers publish both in their
+# protected-resource metadata, so clients need only --tunnel-url:
 #
-# 1. AUDIENCE CLAIM -> --oidc-resource
+# 1. AUDIENCE CLAIM -> resource parameter (published by the server)
 #    authunnel-server validates the standard JWT `aud` claim against
 #    --token-audience (internal/tunnelserver: oidc.CheckAudience). Cognito
 #    access tokens only carry an `aud` claim when the authorization request
 #    includes an RFC 8707 `resource` parameter whose value is a URL; Cognito
 #    then sets `aud` to exactly that value. Cognito ignores the Auth0-style
-#    `--oidc-audience` parameter, so you must pass the resource identifier via
-#    `--oidc-resource` instead (its value must equal ResourceServerIdentifier):
-#        authunnel-client ... --oidc-resource <ResourceServerIdentifier>
-#    Also request the custom scope so Cognito authorizes the resource server:
-#        --oidc-scopes 'openid <ResourceServerIdentifier>/<CustomScopeName>'
+#    `audience` parameter, so the resource identifier has to travel as
+#    `resource` (its value must equal ResourceServerIdentifier), and the client
+#    must also request the custom scope so Cognito authorizes the resource
+#    server. The servers publish both, together with the client ID:
+#        --client-resource <ResourceServerIdentifier>
+#        --client-default-scopes 'openid <ResourceServerIdentifier>/<CustomScopeName>'
+#    so clients need no --oidc-resource or --oidc-scopes of their own.
 #
-# 2. CALLBACK URL -> --oidc-redirect-port
-#    Cognito only redirects to callback URLs registered exactly, including port.
-#    The client defaults to a random loopback port. Run it with a fixed port:
-#        authunnel-client ... --oidc-redirect-port <CallbackPort>
-#    so the redirect URI matches the CallbackURLs registered below.
+# 2. CALLBACK URL -> fixed callback port (published by the server)
+#    Cognito only redirects to callback URLs registered exactly, including port,
+#    while the client defaults to a random loopback port. The servers publish
+#    the registered port:
+#        --client-redirect-port <CallbackPort>
+#    so the redirect URI matches the CallbackURLs registered below. A client
+#    can still override it with --oidc-redirect-port. Needs an authunnel-server
+#    with --client-redirect-port; see ServerBinaryUrl if the latest release
+#    predates it.
 #
 # Cognito-side requirements for resource binding (already configured below, but
 # they are easy to lose in an edit, so they are called out here):
@@ -73,6 +80,17 @@ Parameters:
     AllowedPattern: '^arn:aws[a-zA-Z-]*:acm:[a-z0-9-]+:[0-9]{12}:certificate/.+$'
     ConstraintDescription: must be a valid ACM certificate ARN.
 
+  PublicHostname:
+    Description: >-
+      Public DNS name clients use for the tunnel: it must resolve to the NLB
+      (see the LoadBalancerDNS output; create the record after the stack is
+      created) and be covered by CertificateArn. The servers publish
+      https://<this>/protected/tunnel as their --resource-url, since behind
+      the NLB's TLS listener they cannot see the scheme or name clients used.
+    Type: String
+    AllowedPattern: '^[a-zA-Z0-9.-]+$'
+    ConstraintDescription: must be a bare DNS hostname, no scheme or path.
+
   CognitoDomainPrefix:
     Description: >-
       Globally-unique prefix for the Cognito hosted-UI domain, i.e.
@@ -104,13 +122,24 @@ Parameters:
   CallbackPort:
     Description: >-
       Fixed loopback TCP port the authunnel client listens on for the OAuth
-      callback. Run the client with --oidc-redirect-port set to this value so
-      the redirect URI matches the registered callback URL. Must be >= 1024:
-      authunnel-client rejects fixed loopback ports below 1024.
+      callback, registered in the app client's callback URLs. The servers
+      publish it (--client-redirect-port) so clients use it without a flag.
+      Must be >= 1024: authunnel-client rejects fixed loopback ports below 1024.
     Type: Number
     Default: 8000
     MinValue: 1024
     MaxValue: 65535
+
+  ServerBinaryUrl:
+    Description: >-
+      URL each authunnel-server instance downloads its linux-arm64 binary from
+      at first boot. The default is the latest GitHub release; override it to
+      test a build that is not released yet, for example a presigned S3 URL.
+      Fetched with curl over https, so treat it as trusted configuration.
+    Type: String
+    Default: https://github.com/dkj/authunnel/releases/latest/download/authunnel-server-linux-arm64
+    AllowedPattern: '^https://.+$'
+    ConstraintDescription: must be an https:// URL.
 
   ExtraServerArgs:
     Description: >-
@@ -345,7 +374,7 @@ Resources:
           set -euxo pipefail
 
           cd /opt
-          curl -fsSL -o authunnel-server-linux-arm64 https://github.com/dkj/authunnel/releases/latest/download/authunnel-server-linux-arm64
+          curl -fsSL -o authunnel-server-linux-arm64 "${ServerBinaryUrl}"
           chmod +x /opt/authunnel-server-linux-arm64
 
           cat > /etc/systemd/system/authunnel-server.service <<EOF
@@ -357,7 +386,7 @@ Resources:
           [Service]
           Type=simple
           WorkingDirectory=/opt
-          ExecStart=/opt/authunnel-server-linux-arm64 --log-level debug --plaintext-behind-reverse-proxy --allow-open-egress --no-ip-block --oidc-issuer=https://cognito-idp.${AWS::Region}.amazonaws.com/${CognitoUserPool} --token-audience=${ResourceServerIdentifier} ${ExtraServerArgs}
+          ExecStart=/opt/authunnel-server-linux-arm64 --log-level debug --plaintext-behind-reverse-proxy --allow-open-egress --no-ip-block --oidc-issuer=https://cognito-idp.${AWS::Region}.amazonaws.com/${CognitoUserPool} --token-audience=${ResourceServerIdentifier} --client-id=${CognitoUserPoolClient} --client-resource=${ResourceServerIdentifier} "--client-default-scopes=openid ${ResourceServerIdentifier}/${CustomScopeName}" --client-redirect-port=${CallbackPort} --resource-url=https://${PublicHostname}/protected/tunnel ${ExtraServerArgs}
           Restart=always
           RestartSec=5
           StandardOutput=journal
@@ -389,7 +418,7 @@ Resources:
           set -euxo pipefail
 
           cd /opt
-          curl -fsSL -o authunnel-server-linux-arm64 https://github.com/dkj/authunnel/releases/latest/download/authunnel-server-linux-arm64
+          curl -fsSL -o authunnel-server-linux-arm64 "${ServerBinaryUrl}"
           chmod +x /opt/authunnel-server-linux-arm64
 
           cat > /etc/systemd/system/authunnel-server.service <<EOF
@@ -401,7 +430,7 @@ Resources:
           [Service]
           Type=simple
           WorkingDirectory=/opt
-          ExecStart=/opt/authunnel-server-linux-arm64 --log-level debug --plaintext-behind-reverse-proxy --allow-open-egress --no-ip-block --oidc-issuer=https://cognito-idp.${AWS::Region}.amazonaws.com/${CognitoUserPool} --token-audience=${ResourceServerIdentifier} ${ExtraServerArgs}
+          ExecStart=/opt/authunnel-server-linux-arm64 --log-level debug --plaintext-behind-reverse-proxy --allow-open-egress --no-ip-block --oidc-issuer=https://cognito-idp.${AWS::Region}.amazonaws.com/${CognitoUserPool} --token-audience=${ResourceServerIdentifier} --client-id=${CognitoUserPoolClient} --client-resource=${ResourceServerIdentifier} "--client-default-scopes=openid ${ResourceServerIdentifier}/${CustomScopeName}" --client-redirect-port=${CallbackPort} --resource-url=https://${PublicHostname}/protected/tunnel ${ExtraServerArgs}
           Restart=always
           RestartSec=5
           StandardOutput=journal
@@ -450,6 +479,12 @@ Resources:
       SecurityGroups:
         - !Ref AuthunnelLoadBalancerSecurityGroup
       Subnets: !Ref PublicSubnetIds
+      # Every instance launches in the first subnet, so without cross-zone
+      # load balancing the NLB node in each other subnet has no targets and
+      # drops whatever DNS sends to its address.
+      LoadBalancerAttributes:
+        - Key: load_balancing.cross_zone.enabled
+          Value: 'true'
       Tags:
         - Key: Name
           Value: authunnel-lb
@@ -506,7 +541,7 @@ Outputs:
       Name: !Sub ${AWS::StackName}-TokenAudience
 
   RequestedScope:
-    Description: Custom scope the client must request (in addition to openid)
+    Description: Custom scope a client must request in addition to openid (published to clients by the servers in their default scopes)
     Value: !Sub ${ResourceServerIdentifier}/${CustomScopeName}
     Export:
       Name: !Sub ${AWS::StackName}-RequestedScope
@@ -516,10 +551,6 @@ Outputs:
     Value: !Sub https://${CognitoDomainPrefix}.auth.${AWS::Region}.amazoncognito.com
     Export:
       Name: !Sub ${AWS::StackName}-HostedUiDomain
-
-  ClientInvocationHint:
-    Description: Client flags required for Cognito (resource binding + fixed callback port)
-    Value: !Sub --oidc-resource ${ResourceServerIdentifier} --oidc-scopes 'openid ${ResourceServerIdentifier}/${CustomScopeName}' --oidc-redirect-port ${CallbackPort}
 
   Instance1Id:
     Description: Instance ID of the first authunnel server
@@ -544,6 +575,15 @@ Outputs:
     Value: !Ref AuthunnelLoadBalancerSecurityGroup
     Export:
       Name: !Sub ${AWS::StackName}-LoadBalancerSecurityGroupId
+
+  ClientCommand:
+    Description: >-
+      Example ssh command that reaches the isolated host through the tunnel.
+      Needs PublicHostname pointing at LoadBalancerDNS. The servers publish
+      the issuer, client ID, resource indicator, default scopes and callback
+      port, so the tunnel URL is the only client flag.
+    Value: !Sub >-
+      ssh -o ProxyCommand='authunnel-client --tunnel-url https://${PublicHostname}/protected/tunnel --proxycommand %h %p' ec2-user@${AuthunnelIsolatedHost.PrivateIp}
 
   IsolatedHostInstanceId:
     Description: Instance ID of the isolated backend host (reachable only via an authunnel tunnel)
