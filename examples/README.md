@@ -60,7 +60,8 @@ then `ssh isolated-host`. There is no other way to reach it.
 Every stack's `ClientCommand` output prints a ready-to-run one-line
 equivalent (`ssh -o ProxyCommand='authunnel-client ...' ec2-user@<IsolatedHostPrivateIp>`),
 with the stack's own values filled in and `<placeholders>` for anything it
-cannot know, such as a client ID registered at an external issuer. The
+cannot know, such as a client ID registered at an external issuer when the
+`ClientId` parameter is left blank. The
 issuer is never one of them: every server publishes it in its
 protected-resource metadata, and the client discovers it whenever
 `--oidc-client-id` or `--oidc-issuer` is left out. The Keycloak and Cognito
@@ -71,10 +72,14 @@ The exact flags depend on which stack you deployed, since each wires up the
 token audience differently:
 
 - **generic / vTM / Kemp / ACME-direct** — the server runs with
-  `--token-audience=<TokenAudience parameter>`. The client must request a
-  matching `aud` by adding `--oidc-audience <the same TokenAudience value>`
-  (the Auth0-style `audience` request parameter); omit it and the server
-  rejects the token.
+  `--token-audience=<TokenAudience parameter>` and publishes the same value
+  as the Auth0-style `audience` request parameter, so clients request a
+  matching `aud` without `--oidc-audience`. The identity provider is yours,
+  so the stack can publish its client ID only if you give it one: set the
+  `ClientId` parameter and the client needs only `--tunnel-url`; leave it
+  blank and the client passes `--oidc-client-id`. For an IdP that matches the
+  callback URL exactly, port included (Auth0 does), set `RedirectPort` to the
+  port you registered.
 - **Keycloak** — `--tunnel-url` is the only client flag. The servers
   publish the client ID (`--client-id authunnel-cli`) and default scopes,
   and the imported realm's audience mapper puts `aud=authunnel-server` in
