@@ -307,7 +307,7 @@ Resources:
           [Service]
           Type=simple
           WorkingDirectory=/opt
-          ExecStart=/opt/authunnel-server-linux-arm64 --log-level debug --plaintext-behind-reverse-proxy --allow-open-egress --no-ip-block --oidc-issuer=https://${PublicHostname}:${KeycloakTlsPort}/realms/authunnel --token-audience=authunnel-server ${ExtraServerArgs}
+          ExecStart=/opt/authunnel-server-linux-arm64 --log-level debug --plaintext-behind-reverse-proxy --allow-open-egress --no-ip-block --oidc-issuer=https://${PublicHostname}:${KeycloakTlsPort}/realms/authunnel --token-audience=authunnel-server --resource-url=https://${PublicHostname}/protected/tunnel ${ExtraServerArgs}
           Restart=always
           RestartSec=5
           StandardOutput=journal
@@ -351,7 +351,7 @@ Resources:
           [Service]
           Type=simple
           WorkingDirectory=/opt
-          ExecStart=/opt/authunnel-server-linux-arm64 --log-level debug --plaintext-behind-reverse-proxy --allow-open-egress --no-ip-block --oidc-issuer=https://${PublicHostname}:${KeycloakTlsPort}/realms/authunnel --token-audience=authunnel-server ${ExtraServerArgs}
+          ExecStart=/opt/authunnel-server-linux-arm64 --log-level debug --plaintext-behind-reverse-proxy --allow-open-egress --no-ip-block --oidc-issuer=https://${PublicHostname}:${KeycloakTlsPort}/realms/authunnel --token-audience=authunnel-server --resource-url=https://${PublicHostname}/protected/tunnel ${ExtraServerArgs}
           Restart=always
           RestartSec=5
           StandardOutput=journal
@@ -710,6 +710,13 @@ Outputs:
     Value: !Ref AuthunnelLoadBalancerSecurityGroup
     Export:
       Name: !Sub ${AWS::StackName}-LoadBalancerSecurityGroupId
+
+  ClientCommand:
+    Description: >-
+      Example ssh command that reaches the isolated host through the tunnel.
+      The issuer is discovered from the server, and the realm's audience mapper sets the token audience, so only the client ID is needed.
+    Value: !Sub >-
+      ssh -o ProxyCommand='authunnel-client --tunnel-url https://${PublicHostname}/protected/tunnel --oidc-client-id authunnel-cli --proxycommand %h %p' ec2-user@${AuthunnelIsolatedHost.PrivateIp}
 
   IsolatedHostInstanceId:
     Description: Instance ID of the isolated backend host (reachable only via an authunnel tunnel)

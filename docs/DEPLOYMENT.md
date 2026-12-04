@@ -275,6 +275,13 @@ redundant default ports, never the path or query. Two consequences for deploymen
   fetches it over HTTP, and a value that fails those rules is refused at startup rather than
   published. Proxies that forward the
   path unchanged — the common case — need nothing.
+- **A layer-4 TLS terminator needs `--resource-url` too.** A load balancer that terminates TLS
+  and forwards plain TCP — an AWS Network Load Balancer's TLS listener, for example — adds no
+  `X-Forwarded-Proto`, so behind `--plaintext-behind-reverse-proxy` this server derives an
+  `http://` identifier while clients use `https://`, and discovery fails with "describes
+  `http://…`, not `https://…`". Declare the public identifier, for example
+  `--resource-url https://tunnel.example/protected/tunnel`. A layer-7 proxy that sets
+  `X-Forwarded-Proto: https` needs nothing.
 - **Escaped path segments are preserved, not decoded.** `/tenant%2Fone/tunnel` and
   `/tenant/one/tunnel` are two identifiers, so a proxy that routes on an encoded segment gets two
   resources with separate discovery results and separate cached credentials. Percent-encodings that

@@ -57,8 +57,16 @@ Host isolated-host
 
 then `ssh isolated-host`. There is no other way to reach it.
 
-The exact flags above depend on which stack you deployed, since each wires
-up the token audience differently:
+Every stack's `ClientCommand` output prints a ready-to-run one-line
+equivalent (`ssh -o ProxyCommand='authunnel-client ...' ec2-user@<IsolatedHostPrivateIp>`),
+with the stack's own values filled in and `<placeholders>` for anything it
+cannot know, such as a DNS name it does not manage or a client ID registered
+at an external issuer. The issuer is never one of them: every server
+publishes it in its protected-resource metadata, and the client discovers it
+whenever `--oidc-client-id` or `--oidc-issuer` is left out.
+
+The exact flags depend on which stack you deployed, since each wires up the
+token audience differently:
 
 - **generic / vTM / Kemp / ACME-direct** — the server runs with
   `--token-audience=<TokenAudience parameter>`. The client must request a
@@ -69,7 +77,7 @@ up the token audience differently:
   client has the audience mapper baked into its default client scope, so
   every token already carries `aud=authunnel-server`.
 - **Cognito** — ignores `--oidc-audience` entirely. Use the flags from the
-  stack's `ClientInvocationHint` output instead (`--oidc-resource`,
+  stack's `ClientCommand` (or `ClientInvocationHint`) output instead (`--oidc-resource`,
   `--oidc-scopes`, `--oidc-redirect-port`); see the template header for why.
 
 Four of the six stacks are **issuer-agnostic** — you point them at an
@@ -145,6 +153,10 @@ in a comment block at the top of the file — read that first. In brief:
 2. Deploy it with the AWS CLI or console, supplying the parameters the
    template asks for (VPC, subnets, an ACM certificate ARN, and so on — the
    ACME-direct stack takes a bare `DomainName` instead of a certificate ARN).
+   The three NLB stacks (generic, Keycloak, Cognito) also take the
+   `PublicHostname` clients will use: the NLB terminates TLS without telling
+   the servers, so they publish `https://<PublicHostname>/protected/tunnel`
+   as their `--resource-url` for client discovery to match.
 3. Point your DNS name at the stack's public address — `LoadBalancerDNS` for
    the NLB-fronted stacks, or `ElasticIp` for ACME-direct — the same step
    every stack needs, since the certificate (pre-issued or, for ACME-direct,

@@ -494,6 +494,13 @@ Outputs:
     Export:
       Name: !Sub ${AWS::StackName}-BackendSecurityGroupId
 
+  ClientCommand:
+    Description: >-
+      Example ssh command that reaches the isolated host through the tunnel.
+      Replace <client-id> with the public client registered at OidcIssuer for authunnel. Needs a certificate the client trusts on the vTM (see the header comment). The issuer itself is discovered from the server, and the TokenAudience parameter is requested with --oidc-audience (the Auth0 style).
+    Value: !Sub >-
+      ssh -o ProxyCommand='authunnel-client --tunnel-url https://${DomainName}/protected/tunnel --oidc-client-id <client-id> --oidc-audience ${TokenAudience} --proxycommand %h %p' ec2-user@${AuthunnelIsolatedHost.PrivateIp}
+
   IsolatedHostInstanceId:
     Description: Instance ID of the isolated backend host (reachable only via an authunnel tunnel)
     Value: !Ref AuthunnelIsolatedHost

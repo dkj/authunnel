@@ -21,6 +21,17 @@ Parameters:
     AllowedPattern: '^arn:aws[a-zA-Z-]*:acm:[a-z0-9-]+:[0-9]{12}:certificate/.+$'
     ConstraintDescription: must be a valid ACM certificate ARN.
 
+  PublicHostname:
+    Description: >-
+      Public DNS name clients use for the tunnel: it must resolve to the NLB
+      (see the LoadBalancerDNS output; create the record after the stack is
+      created) and be covered by CertificateArn. The servers publish
+      https://<this>/protected/tunnel as their --resource-url, since behind
+      the NLB's TLS listener they cannot see the scheme or name clients used.
+    Type: String
+    AllowedPattern: '^[a-zA-Z0-9.-]+$'
+    ConstraintDescription: must be a bare DNS hostname, no scheme or path.
+
   OidcIssuer:
     Description: OIDC issuer URL passed to authunnel-server
     Type: String
@@ -180,7 +191,7 @@ Resources:
           [Service]
           Type=simple
           WorkingDirectory=/opt
-          ExecStart=/opt/authunnel-server-linux-arm64 --log-level debug --plaintext-behind-reverse-proxy --allow-open-egress --no-ip-block --oidc-issuer=${OidcIssuer} --token-audience=${TokenAudience} ${ExtraServerArgs}
+          ExecStart=/opt/authunnel-server-linux-arm64 --log-level debug --plaintext-behind-reverse-proxy --allow-open-egress --no-ip-block --oidc-issuer=${OidcIssuer} --token-audience=${TokenAudience} --resource-url=https://${PublicHostname}/protected/tunnel ${ExtraServerArgs}
           Restart=always
           RestartSec=5
           StandardOutput=journal
@@ -224,7 +235,7 @@ Resources:
           [Service]
           Type=simple
           WorkingDirectory=/opt
-          ExecStart=/opt/authunnel-server-linux-arm64 --log-level debug --plaintext-behind-reverse-proxy --allow-open-egress --no-ip-block --oidc-issuer=${OidcIssuer} --token-audience=${TokenAudience} ${ExtraServerArgs}
+          ExecStart=/opt/authunnel-server-linux-arm64 --log-level debug --plaintext-behind-reverse-proxy --allow-open-egress --no-ip-block --oidc-issuer=${OidcIssuer} --token-audience=${TokenAudience} --resource-url=https://${PublicHostname}/protected/tunnel ${ExtraServerArgs}
           Restart=always
           RestartSec=5
           StandardOutput=journal
@@ -333,6 +344,13 @@ Outputs:
     Value: !Ref AuthunnelLoadBalancerSecurityGroup
     Export:
       Name: !Sub ${AWS::StackName}-LoadBalancerSecurityGroupId
+
+  ClientCommand:
+    Description: >-
+      Example ssh command that reaches the isolated host through the tunnel.
+      Needs PublicHostname pointing at LoadBalancerDNS. Replace <client-id> with the public client registered at OidcIssuer for authunnel. The issuer itself is discovered from the server, and the TokenAudience parameter is requested with --oidc-audience (the Auth0 style).
+    Value: !Sub >-
+      ssh -o ProxyCommand='authunnel-client --tunnel-url https://${PublicHostname}/protected/tunnel --oidc-client-id <client-id> --oidc-audience ${TokenAudience} --proxycommand %h %p' ec2-user@${AuthunnelIsolatedHost.PrivateIp}
 
   IsolatedHostInstanceId:
     Description: Instance ID of the isolated backend host (reachable only via an authunnel tunnel)
