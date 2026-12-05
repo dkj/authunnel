@@ -27,7 +27,7 @@ If you want OIDC identity to issue the SSH credential itself, use a purpose-buil
 ## Security Posture
 
 - **Tunnel admission.** The server verifies the signature, issuer, audience, expiry, subject and time claims before accepting a WebSocket. At admission, `nbf` and `iat` may be up to 30 seconds ahead of the server clock. The bearer token is capped at 8 KiB, the Authorization header at 8 KiB + 64 bytes, and request headers at 16 KiB. Metadata and signing-key fetches have timeouts.
-- **Lifetime.** By default, a tunnel closes at access-token expiry. Renewal must preserve the original subject. The replacement token’s `nbf` must be at or before the current deadline (`exp + --expiry-grace`), with no additional clock skew. [Renewal and deadline diagrams](docs/PROTOCOL.md#renewing-an-open-tunnel-and-rotating-a-refresh-token)
+- **Lifetime.** By default, a tunnel closes at access-token expiry. Renewal must preserve the original subject. The replacement token's `nbf` must be at or before the current deadline (`exp + --expiry-grace`), with no additional clock skew. [Renewal and deadline diagrams](docs/PROTOCOL.md#renewing-an-open-tunnel-and-rotating-a-refresh-token)
 - **Transport.** TLS is required by default. Authunnel refuses HTTPS downgrades on metadata and key fetches and pins credential-bearing token requests to their origin. [Transport rules](docs/DEPLOYMENT.md#transport-rules-on-the-auth-path)
 - **Egress.** The server requires destination rules or an explicit open-egress opt-in. In both modes the default IP deny-list blocks loopback, link-local addresses (including cloud metadata services), unspecified addresses and multicast. [Egress policy](docs/DEPLOYMENT.md#egress-rules-and-the-resolved-ip-deny-list)
 
@@ -142,6 +142,12 @@ To check the socket from another terminal, ask curl to connect to the permitted 
 
 ```sh
 curl --proxy socks5h://localhost/tmp/authunnel/proxy.sock telnet://build.internal:22
+```
+
+To reuse the listener for SSH, install websocat 1.x on the workstation. In the `Host internal-host` entry above, use the following `ProxyCommand` and run `ssh internal-host`. It requests `%h:%p` through the existing SOCKS5 socket. [websocat manual](https://github.com/vi/websocat/blob/v1.14.0/doc.md)
+
+```sshconfig
+  ProxyCommand websocat -b --socks5-destination %h:%p - socks5-connect:unix:/tmp/authunnel/proxy.sock
 ```
 
 If the unix-socket parent directory does not already exist, the client creates

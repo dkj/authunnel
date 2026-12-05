@@ -169,7 +169,7 @@ The `authunnel_*` fields are client defaults. Explicit client flags take precede
 
 Set `--resource-url https://tunnel.example/authunnel/protected/tunnel` if the proxy strips a public path prefix. Also set the public URL behind a TLS-terminating layer-4 load balancer that forwards plaintext without `X-Forwarded-Proto`. Use an ASCII hostname (IDNA form for internationalized names) and the exact public path. The server appends the incoming query to this base. Route metadata under `/.well-known/oauth-protected-resource`, outside the authenticated `/protected/` prefix.
 
-**Diagnosing admission responses.** The tunnel server enforces no OAuth scope requirement and never consults the token’s `scope` claim for admission. Its `403` at tunnel setup comes from the WebSocket origin check. A failed token produces a `401` Bearer challenge. [Tunnel setup and retry](PROTOCOL.md#opening-the-tunnel)
+**Diagnosing admission responses.** The tunnel server enforces no OAuth scope requirement and never consults the token's `scope` claim for admission. Its `403` at tunnel setup comes from the WebSocket origin check. A failed token produces a `401` Bearer challenge. [Tunnel setup and retry](PROTOCOL.md#opening-the-tunnel)
 
 | Outcome | Status | `WWW-Authenticate` |
 |---|---|---|

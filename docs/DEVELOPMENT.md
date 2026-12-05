@@ -8,6 +8,9 @@ Developers need Go 1.26.11+ to build and test Authunnel from source.
 
 When discovery, credential exchange, tunnel admission or renewal changes, update the corresponding diagram alongside the behavior tests. If an implementation or test file moves, update its link in the [protocol guide](PROTOCOL.md).
 
+The codebase is intentionally split so the moving parts of the auth and tunnel
+flows are easy to locate.
+
 - [`client/client.go`](../client/client.go)
   - CLI parsing
   - ProxyCommand and unix-socket tunnel setup
@@ -208,11 +211,7 @@ SSL_CERT_FILE=../cert.pem ./client/client \
   --proxycommand localhost 22
 ```
 
-Or via `socat` + unix-socket mode:
-
-```bash
-socat - SOCKS5:/tmp/authunnel/proxy.sock:localhost:22
-```
+For SSH over a running Unix-socket listener, use the [socket-mode ProxyCommand](../README.md#unix-socket-socks5-endpoint) with your test destination.
 
 ## End-To-End Test
 
