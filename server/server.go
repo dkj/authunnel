@@ -492,165 +492,36 @@ func main() {
 
 func parseServerConfig(args []string, getenv func(string) string) (serverConfig, error) {
 	cfg := serverConfig{
-		Issuer:                getenv("OIDC_ISSUER"),
-		OIDCMetadataURL:       getenv("OIDC_METADATA_URL"),
-		ClientOIDCMetadataURL: getenv("CLIENT_OIDC_METADATA_URL"),
-		OIDCJWKSURI:           getenv("OIDC_JWKS_URI"),
-		TokenAudience:         getenv("TOKEN_AUDIENCE"),
-		ClientID:              getenv("CLIENT_ID"),
-		ResourceURL:           getenv("RESOURCE_URL"),
-		ClientAudience:        getenv("CLIENT_AUDIENCE"),
-		ClientResource:        getenv("CLIENT_RESOURCE"),
-		TLSCertPath:           getenv("TLS_CERT_FILE"),
-		TLSKeyPath:            getenv("TLS_KEY_FILE"),
-		ACMECacheDir:          "/var/cache/authunnel/acme",
-		LogLevel:              slog.LevelInfo,
-		ExpiryWarning:         3 * time.Minute,
-		DialTimeout:           10 * time.Second,
-	}
-	if listenAddr := getenv("LISTEN_ADDR"); listenAddr != "" {
-		cfg.ListenAddr = listenAddr
+		Issuer:                  getenv("OIDC_ISSUER"),
+		OIDCMetadataURL:         getenv("OIDC_METADATA_URL"),
+		ClientOIDCMetadataURL:   getenv("CLIENT_OIDC_METADATA_URL"),
+		OIDCJWKSURI:             getenv("OIDC_JWKS_URI"),
+		TokenAudience:           getenv("TOKEN_AUDIENCE"),
+		ClientID:                getenv("CLIENT_ID"),
+		ResourceURL:             getenv("RESOURCE_URL"),
+		ClientAudience:          getenv("CLIENT_AUDIENCE"),
+		ClientResource:          getenv("CLIENT_RESOURCE"),
+		TLSCertPath:             getenv("TLS_CERT_FILE"),
+		TLSKeyPath:              getenv("TLS_KEY_FILE"),
+		ListenAddr:              getenv("LISTEN_ADDR"),
+		PlaintextBehindProxy:    getenv("PLAINTEXT_BEHIND_REVERSE_PROXY") == "true",
+		InsecureOIDCIssuer:      getenv("INSECURE_OIDC_ISSUER") == "true",
+		NoResourceMetadata:      getenv("NO_RESOURCE_METADATA") == "true",
+		AllowOpenEgress:         getenv("ALLOW_OPEN_EGRESS") == "true",
+		NoIPBlock:               getenv("NO_IP_BLOCK") == "true",
+		NoConnectionTokenExpiry: getenv("NO_CONNECTION_TOKEN_EXPIRY") == "true",
+		ACMECacheDir:            "/var/cache/authunnel/acme",
+		LogLevel:                slog.LevelInfo,
+		ExpiryWarning:           3 * time.Minute,
+		DialTimeout:             10 * time.Second,
 	}
 	if cacheDir := getenv("ACME_CACHE_DIR"); cacheDir != "" {
 		cfg.ACMECacheDir = cacheDir
 	}
-	if getenv("PLAINTEXT_BEHIND_REVERSE_PROXY") == "true" {
-		cfg.PlaintextBehindProxy = true
-	}
-	if getenv("INSECURE_OIDC_ISSUER") == "true" {
-		cfg.InsecureOIDCIssuer = true
-	}
-	if getenv("NO_RESOURCE_METADATA") == "true" {
-		cfg.NoResourceMetadata = true
-	}
-	if scopes := getenv("CLIENT_DEFAULT_SCOPES"); scopes != "" {
-		cfg.ClientDefaultScopes = strings.Fields(scopes)
-	}
-	if v := getenv("CLIENT_REDIRECT_PORT"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil {
-			return cfg, fmt.Errorf("CLIENT_REDIRECT_PORT: %w", err)
-		}
-		cfg.ClientRedirectPort = n
-	}
-	if getenv("ALLOW_OPEN_EGRESS") == "true" {
-		cfg.AllowOpenEgress = true
-	}
-	if getenv("NO_IP_BLOCK") == "true" {
-		cfg.NoIPBlock = true
-	}
-	if v := getenv("MAX_CONNECTION_DURATION"); v != "" {
-		d, err := time.ParseDuration(v)
-		if err != nil {
-			return cfg, fmt.Errorf("MAX_CONNECTION_DURATION: %w", err)
-		}
-		if d < 0 {
-			return cfg, fmt.Errorf("MAX_CONNECTION_DURATION: must not be negative")
-		}
-		cfg.MaxConnectionDuration = d
-	}
-	if getenv("NO_CONNECTION_TOKEN_EXPIRY") == "true" {
-		cfg.NoConnectionTokenExpiry = true
-	}
-	if v := getenv("EXPIRY_WARNING"); v != "" {
-		d, err := time.ParseDuration(v)
-		if err != nil {
-			return cfg, fmt.Errorf("EXPIRY_WARNING: %w", err)
-		}
-		if d < 0 {
-			return cfg, fmt.Errorf("EXPIRY_WARNING: must not be negative")
-		}
-		cfg.ExpiryWarning = d
-	}
-	if v := getenv("EXPIRY_GRACE"); v != "" {
-		d, err := time.ParseDuration(v)
-		if err != nil {
-			return cfg, fmt.Errorf("EXPIRY_GRACE: %w", err)
-		}
-		if d < 0 || d > maxExpiryGrace {
-			return cfg, fmt.Errorf("EXPIRY_GRACE: must be between 0 and %s", maxExpiryGrace)
-		}
-		cfg.ExpiryGrace = d
-	}
-	if v := getenv("MAX_CONCURRENT_TUNNELS"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil {
-			return cfg, fmt.Errorf("MAX_CONCURRENT_TUNNELS: %w", err)
-		}
-		if n < 0 {
-			return cfg, fmt.Errorf("MAX_CONCURRENT_TUNNELS: must not be negative")
-		}
-		cfg.MaxConcurrentTunnels = n
-	}
-	if v := getenv("MAX_TUNNELS_PER_USER"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil {
-			return cfg, fmt.Errorf("MAX_TUNNELS_PER_USER: %w", err)
-		}
-		if n < 0 {
-			return cfg, fmt.Errorf("MAX_TUNNELS_PER_USER: must not be negative")
-		}
-		cfg.MaxTunnelsPerUser = n
-	}
-	if v := getenv("TUNNEL_OPEN_RATE"); v != "" {
-		f, err := strconv.ParseFloat(v, 64)
-		if err != nil {
-			return cfg, fmt.Errorf("TUNNEL_OPEN_RATE: %w", err)
-		}
-		// strconv.ParseFloat accepts NaN and ±Inf. Negative values are also not a
-		// meaningful operator policy. Reject all of those up front, and cap large
-		// finite values so auto-deriving ceil(rate) stays explicit and bounded.
-		if math.IsNaN(f) || math.IsInf(f, 0) || f < 0 || f > maxTunnelOpenRate {
-			return cfg, fmt.Errorf("TUNNEL_OPEN_RATE: must be a non-negative finite number not exceeding %d", maxTunnelOpenRate)
-		}
-		cfg.TunnelOpenRate = f
-	}
-	if v := getenv("TUNNEL_OPEN_BURST"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil {
-			return cfg, fmt.Errorf("TUNNEL_OPEN_BURST: %w", err)
-		}
-		if n < 0 || n > maxTunnelOpenRate {
-			return cfg, fmt.Errorf("TUNNEL_OPEN_BURST: must be between 0 and %d", maxTunnelOpenRate)
-		}
-		cfg.TunnelOpenBurst = n
-	}
-	if v := getenv("DIAL_TIMEOUT"); v != "" {
-		d, err := time.ParseDuration(v)
-		if err != nil {
-			return cfg, fmt.Errorf("DIAL_TIMEOUT: %w", err)
-		}
-		if d < 0 {
-			return cfg, fmt.Errorf("DIAL_TIMEOUT: must not be negative")
-		}
-		cfg.DialTimeout = d
-	}
-	if v := getenv("PREAUTH_RATE"); v != "" {
-		f, err := strconv.ParseFloat(v, 64)
-		if err != nil {
-			return cfg, fmt.Errorf("PREAUTH_RATE: %w", err)
-		}
-		if math.IsNaN(f) || math.IsInf(f, 0) || f < 0 || f > maxTunnelOpenRate {
-			return cfg, fmt.Errorf("PREAUTH_RATE: must be a non-negative finite number not exceeding %d", maxTunnelOpenRate)
-		}
-		cfg.PreAuthRate = f
-	}
-	if v := getenv("PREAUTH_BURST"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil {
-			return cfg, fmt.Errorf("PREAUTH_BURST: %w", err)
-		}
-		if n < 0 || n > maxTunnelOpenRate {
-			return cfg, fmt.Errorf("PREAUTH_BURST: must be between 0 and %d", maxTunnelOpenRate)
-		}
-		cfg.PreAuthBurst = n
-	}
-	if v := getenv("PREAUTH_TRUST_FORWARDED_FOR"); v != "" {
-		mode, err := tunnelserver.ParseForwardedForMode(v)
-		if err != nil {
-			return cfg, fmt.Errorf("PREAUTH_TRUST_FORWARDED_FOR: %w", err)
-		}
-		cfg.PreAuthForwardedFor = mode
+	fs := flag.NewFlagSet("authunnel-server", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	if err := registerServerValueFlags(fs, &cfg, getenv); err != nil {
+		return cfg, err
 	}
 
 	envLogLevel := getenv("LOG_LEVEL")
@@ -669,8 +540,6 @@ func parseServerConfig(args []string, getenv func(string) string) (serverConfig,
 		return cfg, flag.ErrHelp
 	}
 
-	fs := flag.NewFlagSet("authunnel-server", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	var showVersion bool
 	fs.BoolVar(&showVersion, "version", false, "Print version and exit")
 	fs.StringVar(&cfg.Issuer, "oidc-issuer", cfg.Issuer, "OIDC issuer used for JWT discovery and validation")
@@ -691,20 +560,6 @@ func parseServerConfig(args []string, getenv func(string) string) (serverConfig,
 		"Value clients should send as the RFC 8707 'resource' authorization parameter (env: CLIENT_RESOURCE)")
 	fs.BoolVar(&cfg.NoResourceMetadata, "no-resource-metadata", cfg.NoResourceMetadata,
 		"Do not publish RFC 9728 protected-resource metadata, and drop the resource_metadata parameter from the WWW-Authenticate challenge; the challenge itself remains (env: NO_RESOURCE_METADATA=true)")
-	// Range-checked with the other hints in ResourceMetadataConfig.Validate, so the
-	// flag and CLIENT_REDIRECT_PORT get one rule and one message.
-	fs.Func("client-redirect-port", "Fixed loopback port clients should listen on for the OIDC callback, for IdPs that match the registered callback URL exactly, port included; 0 publishes none and a client's own --oidc-redirect-port wins (env: CLIENT_REDIRECT_PORT)", func(value string) error {
-		n, err := strconv.Atoi(value)
-		if err != nil {
-			return err
-		}
-		cfg.ClientRedirectPort = n
-		return nil
-	})
-	fs.Func("client-default-scopes", "Space-delimited scopes clients should request when they configure none, published to clients; a client's own --oidc-scopes wins (env: CLIENT_DEFAULT_SCOPES)", func(value string) error {
-		cfg.ClientDefaultScopes = strings.Fields(value)
-		return nil
-	})
 	fs.StringVar(&cfg.TLSCertPath, "tls-cert", cfg.TLSCertPath, "Path to the TLS certificate PEM file")
 	fs.StringVar(&cfg.TLSKeyPath, "tls-key", cfg.TLSKeyPath, "Path to the TLS private key PEM file")
 	fs.StringVar(&cfg.ACMECacheDir, "acme-cache-dir", cfg.ACMECacheDir, "Directory to cache ACME certificates")
@@ -741,126 +596,8 @@ func parseServerConfig(args []string, getenv func(string) string) (serverConfig,
 		logLevelFlagSet = true
 		return nil
 	})
-	fs.Func("max-connection-duration", "Hard maximum tunnel lifetime, e.g. 4h or 30m; 0 = unlimited", func(value string) error {
-		d, err := time.ParseDuration(value)
-		if err != nil {
-			return err
-		}
-		if d < 0 {
-			return fmt.Errorf("must not be negative")
-		}
-		cfg.MaxConnectionDuration = d
-		return nil
-	})
 	fs.BoolVar(&cfg.NoConnectionTokenExpiry, "no-connection-token-expiry", cfg.NoConnectionTokenExpiry,
 		"Do not tie tunnel lifetime to access token expiry; tunnels persist regardless of token expiry")
-	fs.Func("expiry-warning", "Warning period before either longevity limit (default: 3m)", func(value string) error {
-		d, err := time.ParseDuration(value)
-		if err != nil {
-			return err
-		}
-		if d < 0 {
-			return fmt.Errorf("must not be negative")
-		}
-		cfg.ExpiryWarning = d
-		return nil
-	})
-	fs.Func("expiry-grace", "Grace period beyond token exp, when a refresh cannot return a later exp (default: 0, max 1h)", func(value string) error {
-		d, err := time.ParseDuration(value)
-		if err != nil {
-			return err
-		}
-		if d < 0 || d > maxExpiryGrace {
-			return fmt.Errorf("must be between 0 and %s", maxExpiryGrace)
-		}
-		cfg.ExpiryGrace = d
-		return nil
-	})
-	fs.Func("max-concurrent-tunnels", "Maximum concurrent tunnels across all users; 0 = unlimited", func(value string) error {
-		n, err := strconv.Atoi(value)
-		if err != nil {
-			return err
-		}
-		if n < 0 {
-			return fmt.Errorf("must not be negative")
-		}
-		cfg.MaxConcurrentTunnels = n
-		return nil
-	})
-	fs.Func("max-tunnels-per-user", "Maximum concurrent tunnels per user (subject); 0 = unlimited", func(value string) error {
-		n, err := strconv.Atoi(value)
-		if err != nil {
-			return err
-		}
-		if n < 0 {
-			return fmt.Errorf("must not be negative")
-		}
-		cfg.MaxTunnelsPerUser = n
-		return nil
-	})
-	fs.Func("tunnel-open-rate", "Sustained tunnel-open rate per user in tunnels/second; 0 = disabled, max 10000", func(value string) error {
-		f, err := strconv.ParseFloat(value, 64)
-		if err != nil {
-			return err
-		}
-		if math.IsNaN(f) || math.IsInf(f, 0) || f < 0 || f > maxTunnelOpenRate {
-			return fmt.Errorf("must be a non-negative finite number not exceeding %d", maxTunnelOpenRate)
-		}
-		cfg.TunnelOpenRate = f
-		return nil
-	})
-	fs.Func("tunnel-open-burst", "Burst size for --tunnel-open-rate; defaults to ceil(rate) when rate > 0, max 10000", func(value string) error {
-		n, err := strconv.Atoi(value)
-		if err != nil {
-			return err
-		}
-		if n < 0 || n > maxTunnelOpenRate {
-			return fmt.Errorf("must be between 0 and %d", maxTunnelOpenRate)
-		}
-		cfg.TunnelOpenBurst = n
-		return nil
-	})
-	fs.Func("dial-timeout", "Per-outbound-dial timeout, e.g. 10s; 0 = unlimited (not recommended)", func(value string) error {
-		d, err := time.ParseDuration(value)
-		if err != nil {
-			return err
-		}
-		if d < 0 {
-			return fmt.Errorf("must not be negative")
-		}
-		cfg.DialTimeout = d
-		return nil
-	})
-	fs.Func("preauth-rate", "Per-source-IP rate limit on every authenticated route (/protected, /protected/, any /protected/*, and /protected/tunnel) before token parsing, requests/second; 0 = disabled, max 10000", func(value string) error {
-		f, err := strconv.ParseFloat(value, 64)
-		if err != nil {
-			return err
-		}
-		if math.IsNaN(f) || math.IsInf(f, 0) || f < 0 || f > maxTunnelOpenRate {
-			return fmt.Errorf("must be a non-negative finite number not exceeding %d", maxTunnelOpenRate)
-		}
-		cfg.PreAuthRate = f
-		return nil
-	})
-	fs.Func("preauth-burst", "Burst size for --preauth-rate; defaults to ceil(rate) when rate > 0, max 10000", func(value string) error {
-		n, err := strconv.Atoi(value)
-		if err != nil {
-			return err
-		}
-		if n < 0 || n > maxTunnelOpenRate {
-			return fmt.Errorf("must be between 0 and %d", maxTunnelOpenRate)
-		}
-		cfg.PreAuthBurst = n
-		return nil
-	})
-	fs.Func("preauth-trust-forwarded-for", "How the pre-auth limiter derives the client IP from X-Forwarded-For: off (default; bucket by TCP peer), leftmost (client claim, spoofable), rightmost (immediate trusted proxy; recommended for a single reverse proxy), or single-hop (require exactly one entry). Decoupled from the listening mode; valid in TLS modes too", func(value string) error {
-		mode, err := tunnelserver.ParseForwardedForMode(value)
-		if err != nil {
-			return err
-		}
-		cfg.PreAuthForwardedFor = mode
-		return nil
-	})
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			serverUsage(os.Stdout)
@@ -1077,6 +814,119 @@ func parseServerConfig(args []string, getenv func(string) string) (serverConfig,
 	}
 
 	return cfg, nil
+}
+
+// registerServerValueFlags applies nonempty environment defaults in error-reporting
+// order, before help, version, or flag overrides. Each flag reuses its default's setter.
+func registerServerValueFlags(fs *flag.FlagSet, cfg *serverConfig, getenv func(string) string) error {
+	options := []struct {
+		flag, env, usage string
+		set              func(string) error
+	}{
+		{"client-default-scopes", "CLIENT_DEFAULT_SCOPES",
+			"Space-delimited scopes clients should request when they configure none, published to clients; a client's own --oidc-scopes wins (env: CLIENT_DEFAULT_SCOPES)",
+			func(value string) error {
+				cfg.ClientDefaultScopes = strings.Fields(value)
+				return nil
+			}},
+		// ResourceMetadataConfig.Validate checks the port range after flag overrides.
+		{"client-redirect-port", "CLIENT_REDIRECT_PORT",
+			"Fixed loopback port clients should listen on for the OIDC callback, for IdPs that match the registered callback URL exactly, port included; 0 publishes none and a client's own --oidc-redirect-port wins (env: CLIENT_REDIRECT_PORT)",
+			setParsed(&cfg.ClientRedirectPort, strconv.Atoi)},
+		{"max-connection-duration", "MAX_CONNECTION_DURATION",
+			"Hard maximum tunnel lifetime, e.g. 4h or 30m; 0 = unlimited",
+			setParsed(&cfg.MaxConnectionDuration, parseNonNegativeDuration)},
+		{"expiry-warning", "EXPIRY_WARNING",
+			"Warning period before either longevity limit (default: 3m)",
+			setParsed(&cfg.ExpiryWarning, parseNonNegativeDuration)},
+		{"expiry-grace", "EXPIRY_GRACE",
+			"Grace period beyond token exp, when a refresh cannot return a later exp (default: 0, max 1h)",
+			setParsed(&cfg.ExpiryGrace, parseExpiryGrace)},
+		{"max-concurrent-tunnels", "MAX_CONCURRENT_TUNNELS",
+			"Maximum concurrent tunnels across all users; 0 = unlimited",
+			setParsed(&cfg.MaxConcurrentTunnels, parseNonNegativeInt)},
+		{"max-tunnels-per-user", "MAX_TUNNELS_PER_USER",
+			"Maximum concurrent tunnels per user (subject); 0 = unlimited",
+			setParsed(&cfg.MaxTunnelsPerUser, parseNonNegativeInt)},
+		{"tunnel-open-rate", "TUNNEL_OPEN_RATE",
+			"Sustained tunnel-open rate per user in tunnels/second; 0 = disabled, max 10000",
+			setParsed(&cfg.TunnelOpenRate, parseRate)},
+		{"tunnel-open-burst", "TUNNEL_OPEN_BURST",
+			"Burst size for --tunnel-open-rate; defaults to ceil(rate) when rate > 0, max 10000",
+			setParsed(&cfg.TunnelOpenBurst, parseBurst)},
+		{"dial-timeout", "DIAL_TIMEOUT",
+			"Per-outbound-dial timeout, e.g. 10s; 0 = unlimited (not recommended)",
+			setParsed(&cfg.DialTimeout, parseNonNegativeDuration)},
+		{"preauth-rate", "PREAUTH_RATE",
+			"Per-source-IP rate limit on every authenticated route (/protected, /protected/, any /protected/*, and /protected/tunnel) before token parsing, requests/second; 0 = disabled, max 10000",
+			setParsed(&cfg.PreAuthRate, parseRate)},
+		{"preauth-burst", "PREAUTH_BURST",
+			"Burst size for --preauth-rate; defaults to ceil(rate) when rate > 0, max 10000",
+			setParsed(&cfg.PreAuthBurst, parseBurst)},
+		{"preauth-trust-forwarded-for", "PREAUTH_TRUST_FORWARDED_FOR",
+			"How the pre-auth limiter derives the client IP from X-Forwarded-For: off (default; bucket by TCP peer), leftmost (client claim, spoofable), rightmost (immediate trusted proxy; recommended for a single reverse proxy), or single-hop (require exactly one entry). Decoupled from the listening mode; valid in TLS modes too",
+			setParsed(&cfg.PreAuthForwardedFor, tunnelserver.ParseForwardedForMode)},
+	}
+	for _, opt := range options {
+		fs.Func(opt.flag, opt.usage, opt.set)
+		if raw := getenv(opt.env); raw != "" {
+			if err := opt.set(raw); err != nil {
+				return fmt.Errorf("%s: %w", opt.env, err)
+			}
+		}
+	}
+	return nil
+}
+
+func setParsed[T any](dst *T, parse func(string) (T, error)) func(string) error {
+	return func(raw string) error {
+		value, err := parse(raw)
+		if err != nil {
+			return err
+		}
+		*dst = value
+		return nil
+	}
+}
+
+func parseNonNegativeDuration(raw string) (time.Duration, error) {
+	d, err := time.ParseDuration(raw)
+	if err == nil && d < 0 {
+		return 0, errors.New("must not be negative")
+	}
+	return d, err
+}
+
+func parseExpiryGrace(raw string) (time.Duration, error) {
+	d, err := time.ParseDuration(raw)
+	if err == nil && (d < 0 || d > maxExpiryGrace) {
+		return 0, fmt.Errorf("must be between 0 and %s", maxExpiryGrace)
+	}
+	return d, err
+}
+
+func parseNonNegativeInt(raw string) (int, error) {
+	n, err := strconv.Atoi(raw)
+	if err == nil && n < 0 {
+		return 0, errors.New("must not be negative")
+	}
+	return n, err
+}
+
+func parseRate(raw string) (float64, error) {
+	rate, err := strconv.ParseFloat(raw, 64)
+	if err == nil && (math.IsNaN(rate) || math.IsInf(rate, 0) || rate < 0 || rate > maxTunnelOpenRate) {
+		return 0, fmt.Errorf("must be a non-negative finite number not exceeding %d", maxTunnelOpenRate)
+	}
+	return rate, err
+}
+
+func parseBurst(raw string) (int, error) {
+	n, err := strconv.Atoi(raw)
+	if err == nil && (n < 0 || n > maxTunnelOpenRate) {
+		return 0, fmt.Errorf("must be between 0 and %d", maxTunnelOpenRate)
+	}
+	return n, err
 }
 
 // resourceMetadata builds the handler's view of what to publish, or nil when
