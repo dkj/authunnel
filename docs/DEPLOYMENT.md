@@ -125,7 +125,7 @@ Admission rejections are emitted as structured `warn` log records with `event=tu
 
 ## Issuer metadata and key discovery
 
-Allow outbound access to the JWKS endpoint for the life of the process. First use and unknown key IDs trigger a fetch. Concurrent fetches are coalesced, but repeated unknown IDs can still drive outbound traffic. Use `--preauth-rate` to bound anonymous requests. The startup log `token_validator_ready` reports the active mode. [Tunnel admission diagram](PROTOCOL.md#opening-the-tunnel)
+Allow outbound access to the JWKS endpoint for the life of the process. First use and unknown key IDs trigger a fetch. Concurrent fetches share one request. Unknown key IDs have no negative cache or retry backoff, so repeated misses can each trigger a new fetch. Use `--preauth-rate` to bound anonymous requests. The startup log `token_validator_ready` reports the active mode. [Tunnel admission diagram](PROTOCOL.md#opening-the-tunnel)
 
 | `discovery_mode` | Startup auth egress | Runtime auth egress | Issuer-to-keys binding |
 | --- | --- | --- | --- |
@@ -133,7 +133,7 @@ Allow outbound access to the JWKS endpoint for the life of the process. First us
 | `metadata_url` | configured metadata URL | discovered JWKS endpoint | rests on the operator-supplied metadata URL |
 | `pinned_jwks` | none | configured JWKS endpoint | asserted by the operator |
 
-The default discovery URL is `<issuer>/.well-known/openid-configuration`. Supply `--oidc-metadata-url` for other locations, including RFC 8414 metadata published before an issuer's path. A configured document must declare the expected issuer. Trust its URL as much as the issuer itself.
+The default discovery URL is `<issuer>/.well-known/openid-configuration`. Supply `--oidc-metadata-url` for other locations, including RFC 8414 metadata published before an issuer's path. The document declares its own `issuer`. Comparing it with the configured issuer catches a URL for the wrong tenant. A hostile document can echo the expected issuer and supply its own signing keys, so trust the configured metadata URL as much as the issuer itself.
 
 Pinned JWKS mode logs at warn level because the operator binds the issuer to the key endpoint. Allow any HTTPS redirect targets through the firewall too. Clients still need their own metadata and token endpoints, and the user's browser needs the authorization endpoint. Set `--client-oidc-metadata-url` if clients need a non-default location while the server uses pinned keys.
 
@@ -169,7 +169,7 @@ The `authunnel_*` fields are client defaults. Explicit client flags take precede
 
 Set `--resource-url https://tunnel.example/authunnel/protected/tunnel` if the proxy strips a public path prefix. Also set the public URL behind a TLS-terminating layer-4 load balancer that forwards plaintext without `X-Forwarded-Proto`. Use an ASCII hostname (IDNA form for internationalized names) and the exact public path. The server appends the incoming query to this base. Route metadata under `/.well-known/oauth-protected-resource`, outside the authenticated `/protected/` prefix.
 
-**Diagnosing admission responses.** The server's challenge identifies which failures can trigger recovery. [Tunnel setup and retry](PROTOCOL.md#opening-the-tunnel)
+**Diagnosing admission responses.** The tunnel server enforces no OAuth scope requirement and never consults the token’s `scope` claim for admission. Its `403` at tunnel setup comes from the WebSocket origin check. A failed token produces a `401` Bearer challenge. [Tunnel setup and retry](PROTOCOL.md#opening-the-tunnel)
 
 | Outcome | Status | `WWW-Authenticate` |
 |---|---|---|
@@ -192,7 +192,7 @@ The issuer pin still permits discovery of client ID, scopes and audience. Set th
 When the tunnel server chooses the authorization server, the client rejects discovered addresses resolving to loopback, link-local (including cloud IMDS), unspecified or multicast addresses. Private networks such as RFC1918, CGNAT and IPv6 ULA remain reachable.
 
 - **Direct HTTP client connections.** The client checks the advertised address, checks each request and redirect destination, then dials a verified IP. A browser opens the authorization URL using its own network settings, so only the initial address check applies there.
-- **Forward proxy.** The initial check still rejects protected addresses visible in local DNS. If local resolution fails, an HTTPS request can proceed through the proxy. The proxy resolves the destination, so the client relies on end-to-end TLS hostname verification. This assumes the proxy tunnels TLS without interception and internal services lack trusted certificates for hostnames a remote party can choose. Proxied plaintext is refused. Use `NO_PROXY` for directly reachable services or supply a trusted issuer or metadata URL.
+- **Forward proxy.** The initial check still rejects protected addresses visible in local DNS. If local resolution fails, an HTTPS request can proceed through the proxy. The proxy resolves the destination, so the client relies on end-to-end TLS hostname verification. This protection requires HTTPS auth endpoints, a proxy that tunnels TLS without interception, and internal services without client-trusted certificates for hostnames a remote party can choose. A trusted TLS-intercepting proxy can read or modify the exchange even when the client pins `--oidc-issuer`. The client refuses proxied plaintext for remotely chosen endpoints. Use `NO_PROXY` for directly reachable services or supply a trusted issuer or metadata URL.
 - **Local development.** A tunnel URL spelled with a loopback literal or a reserved localhost name permits local auth endpoints. A private DNS alias does not enable this exception. Supply `--oidc-issuer` for that case.
 
 ## Transport rules on the auth path

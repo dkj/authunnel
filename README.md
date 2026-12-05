@@ -26,30 +26,34 @@ If you want OIDC identity to issue the SSH credential itself, use a purpose-buil
 
 ## Security Posture
 
-- **Tunnel admission.** The server verifies the signature, issuer, audience, expiry, subject and time claims before accepting a WebSocket. The bearer token is capped at 8 KiB, the Authorization header at 8 KiB + 64 bytes, and request headers at 16 KiB. Metadata and signing-key fetches have timeouts.
-- **Lifetime.** By default, a tunnel closes at access-token expiry. Renewal must preserve the original subject. Revoking a token at the IdP does not immediately close an established tunnel. [Renewal and deadline diagrams](docs/PROTOCOL.md#renewing-an-open-tunnel-and-rotating-a-refresh-token)
+- **Tunnel admission.** The server verifies the signature, issuer, audience, expiry, subject and time claims before accepting a WebSocket. At admission, `nbf` and `iat` may be up to 30 seconds ahead of the server clock. The bearer token is capped at 8 KiB, the Authorization header at 8 KiB + 64 bytes, and request headers at 16 KiB. Metadata and signing-key fetches have timeouts.
+- **Lifetime.** By default, a tunnel closes at access-token expiry. Renewal must preserve the original subject. The replacement token’s `nbf` must be at or before the current deadline (`exp + --expiry-grace`), with no additional clock skew. [Renewal and deadline diagrams](docs/PROTOCOL.md#renewing-an-open-tunnel-and-rotating-a-refresh-token)
 - **Transport.** TLS is required by default. Authunnel refuses HTTPS downgrades on metadata and key fetches and pins credential-bearing token requests to their origin. [Transport rules](docs/DEPLOYMENT.md#transport-rules-on-the-auth-path)
 - **Egress.** The server requires destination rules or an explicit open-egress opt-in. In both modes the default IP deny-list blocks loopback, link-local addresses (including cloud metadata services), unspecified addresses and multicast. [Egress policy](docs/DEPLOYMENT.md#egress-rules-and-the-resolved-ip-deny-list)
 
 ### A trade to understand: where the client's OIDC configuration comes from
 
-With discovery enabled, whoever controls the tunnel URL can choose the IdP login page the user sees. Distribute a trusted tunnel URL. To pin the IdP independently, set `--oidc-issuer`. Pin the requested audience or resource separately if required. To supply the whole configuration locally, set `--no-resource-metadata`. [Issuer pinning](docs/DEPLOYMENT.md#what---oidc-issuer-pins-precisely)
+With discovery enabled, whoever controls the tunnel URL can choose the IdP login page the user sees. Distribute a trusted tunnel URL. Before using a refresh token, the client compares the cached and resolved identities. A change of issuer, client ID or metadata URL makes the client set aside that credential and start a browser login. To pin the IdP independently, set `--oidc-issuer`. Pin the requested audience or resource separately if required. To supply the whole configuration locally, set `--no-resource-metadata`. [Issuer pinning](docs/DEPLOYMENT.md#what---oidc-issuer-pins-precisely)
 
 The client checks remotely chosen auth addresses against a protected IP set. For HTTPS through a forward proxy, local DNS checks still run, but the proxy chooses the address and TLS verifies the hostname. [Discovery behind a proxy](docs/DEPLOYMENT.md#discovered-addresses-and-the-internal-address-guard)
 
 ### Operator-controlled
 
-Set per-user and global admission limits, pre-auth rate limits, and any hard session deadline to suit the deployment. Structured logs correlate the HTTP request (`request_id`), upstream trace (`trace_id`) and tunnel (`tunnel_id`). Destination logging covers the connections this server opens. Onward connections through a second proxy are outside its view. [Deployment hardening checklist](docs/DEPLOYMENT.md#deployment-hardening-checklist)
+Set per-user and global admission limits, pre-auth rate limits, and any hard session deadline to suit the deployment. Structured logs correlate the HTTP request (`request_id`), upstream trace (`trace_id`) and tunnel (`tunnel_id`). [Deployment hardening checklist](docs/DEPLOYMENT.md#deployment-hardening-checklist)
+
+### Known non-goals
+
+- **Live revocation.** Revoking a token at the IdP leaves an established tunnel open until its enforced deadline or disconnect.
+- **Chained-proxy visibility.** Authunnel logs the destination it connects to. Any onward connections made by that destination are outside its view.
+- **Session architecture redesign.** Each connection uses one WebSocket carrying one SOCKS5 session. Multiplexing multiple destination streams or resuming them across reconnects is outside the project's scope.
 
 ## Usage
 
 ### Prerequisites
 
-- Released `authunnel-server` and `authunnel-client` binaries for your
-  platform. Go is only needed if you build from source or run the `go run`
-  examples below.
-- An OIDC provider that issues JWT access tokens carrying both a server audience (emitted as `aud`) and a non-empty `sub` — Authunnel pins each tunnel's refresh identity to `sub`, so tokens without one are rejected at admission. Most IdPs emit `sub` by default; on Keycloak 26+ the client's default scopes must cover it (the built-in `basic` scope, or an equivalent custom scope with an `oidc-sub-mapper` — see [`testenv/keycloak/authunnel-realm.json`](testenv/keycloak/authunnel-realm.json) for a working example)
-- A TLS certificate trusted by the client runtime (for TLS-files mode; not required for ACME or plaintext-behind-reverse-proxy modes)
+- Install the released `authunnel-server` on the bastion and `authunnel-client` on the workstation, both on `PATH`.
+- Use an OIDC provider that issues signed JWT access tokens.
+- For the TLS-files example, use a bastion certificate trusted by the client.
 
 The **server** runs on Linux and macOS. The **client** runs on Linux, macOS, and Windows (10 1803 or later).
 
@@ -59,9 +63,15 @@ For local testing from source, see the [Keycloak development environment](docs/D
 
 This example uses `bastion.example.com:8443` as the public tunnel endpoint and permits SSH to `build.internal:22`. Substitute your own names in both examples. The client must trust the TLS certificate for the bastion, and the bastion must be able to resolve and reach the SSH host.
 
-Register a public client named `authunnel-cli` with an S256 PKCE callback of `http://127.0.0.1:38081/callback`. Configure the IdP to issue access tokens for `authunnel-server` with a non-empty `sub` and to allow the scopes `openid offline_access`. For providers requiring an explicit audience or resource parameter, publish it with `--client-audience` or `--client-resource`. [Provider-specific registration](docs/DEPLOYMENT.md#oidc-client-registration)
+Configure the identity provider before starting the server.
 
-Run on the bastion with the released server binary on your path. Replace the issuer and certificate paths with your own.
+1. Register `authunnel-cli` as a public client. Enable the authorization code flow with S256 PKCE and register the exact redirect URI `http://127.0.0.1:38081/callback`.
+2. Allow the client to request `openid offline_access` and obtain refresh tokens.
+3. Check the **access token** the IdP will issue. Its `aud` must include `authunnel-server` and its `sub` must identify the user. In Keycloak, attach an audience mapper to a default client scope of `authunnel-cli` and enable it for access tokens. The bundled realm shows both the audience and subject mappers. [Keycloak realm configuration](testenv/keycloak/authunnel-realm.json)
+
+If your provider needs an audience or resource parameter in the login request, add `--client-audience` or `--client-resource` to the server command below. [Provider-specific registration](docs/DEPLOYMENT.md#oidc-client-registration)
+
+Run on the bastion. Replace the issuer and certificate paths with your own.
 
 ```sh
 export OIDC_ISSUER='https://idp.example.com/realms/authunnel'
@@ -75,7 +85,7 @@ authunnel-server --client-id authunnel-cli --client-redirect-port 38081 \
 
 ### Managed OIDC client mode
 
-Install `authunnel-client` on your path. Add this entry to `~/.ssh/config`, using your SSH account on the destination host. Keep `ProxyCommand` on one line.
+Add this entry to `~/.ssh/config`, using your SSH account on the destination host. Keep `ProxyCommand` on one line.
 
 ```sshconfig
 Host internal-host
@@ -113,56 +123,25 @@ For the provider settings that go with these options, see [OIDC client registrat
 
 ### Manual token (not recommended; for testing only)
 
-A pre-obtained bearer token can be supplied via the `ACCESS_TOKEN`
-environment variable. This is mutually exclusive with all managed OIDC
-flags. There is no command-line equivalent: bearer tokens passed as
-arguments would be visible via process listings and shell history.
+Supply an access token through `ACCESS_TOKEN`. This bypasses managed login and is mutually exclusive with managed OIDC flags. To test the SSH entry above, read the token from your secrets manager and scope the variable to one SSH invocation. Its ProxyCommand inherits the variable.
 
-The examples below source the token from a secrets manager so the literal
-value never appears in shell history or argv. Substitute whichever helper
-you use (`pass`, `vault kv get`, `op read`, `security find-generic-password
--w`, `gpg --decrypt`, etc.); the goal is that the token comes from outside
-the typed command line.
-
-```bash
-# The ACCESS_TOKEN= prefix scopes the value to this single client
-# invocation; it is not exported to the shell. Avoid
-# `export ACCESS_TOKEN=<literal>`, which writes the token to shell history.
-cd client
-ACCESS_TOKEN="$(pass show authunnel/access-token)" \
-  CGO_ENABLED=0 SSL_CERT_FILE=../cert.pem go run . \
-    --tunnel-url https://localhost:8443/protected/tunnel \
-    --unix-socket /tmp/authunnel/proxy.sock
+```sh
+ACCESS_TOKEN="$(pass show authunnel/access-token)" ssh internal-host
 ```
 
-ProxyCommand example, same pattern:
-
-```bash
-ACCESS_TOKEN="$(pass show authunnel/access-token)" /path/to/authunnel-client \
-  --tunnel-url https://localhost:8443/protected/tunnel \
-  --proxycommand internal-host 22
-```
-
-If you already export `ACCESS_TOKEN` from a wrapper script or a
-shell-startup integration with your secrets manager, you can omit the
-inline substitution and just invoke the client directly.
+Replace `pass show authunnel/access-token` with your secrets manager's read command. Keeping the token value out of the typed command and the argument list avoids exposing it in shell history or process listings.
 
 ### Unix socket SOCKS5 endpoint
 
 ```bash
-cd client
-CGO_ENABLED=0 SSL_CERT_FILE=../cert.pem go run . \
-  --tunnel-url https://<host>:8443/protected/tunnel \
+authunnel-client --tunnel-url https://bastion.example.com:8443/protected/tunnel \
   --unix-socket /tmp/authunnel/proxy.sock
 ```
 
-Use with `socat` in an SSH `ProxyCommand`:
+To check the socket from another terminal, ask curl to connect to the permitted SSH host. The SSH server prints its identification banner. Press Ctrl-C to close the connection.
 
-```sshconfig
-Host internal-host-via-socat
-  HostName internal-host
-  User myuser
-  ProxyCommand socat - SOCKS5:/tmp/authunnel/proxy.sock:%h:%p
+```sh
+curl --proxy socks5h://localhost/tmp/authunnel/proxy.sock telnet://build.internal:22
 ```
 
 If the unix-socket parent directory does not already exist, the client creates
