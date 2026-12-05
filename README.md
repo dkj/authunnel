@@ -53,51 +53,44 @@ Set per-user and global admission limits, pre-auth rate limits, and any hard ses
 
 The **server** runs on Linux and macOS. The **client** runs on Linux, macOS, and Windows (10 1803 or later).
 
-The examples below use `go run` from a source checkout. When using released
-binaries, invoke `authunnel-server` or `authunnel-client` with the same flags
-and environment variables.
+For local testing from source, see the [Keycloak development environment](docs/DEVELOPMENT.md#local-keycloak-test-environment).
 
 ### Start server
 
-Server setup is covered in full in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — TLS modes (certificate files, ACME / Let's Encrypt, plaintext behind a reverse proxy), the complete flag reference, and egress policy. A minimal example using TLS certificate files:
+This example uses `bastion.example.com:8443` as the public tunnel endpoint and permits SSH to `build.internal:22`. Substitute your own names in both examples. The client must trust the TLS certificate for the bastion, and the bastion must be able to resolve and reach the SSH host.
 
-```bash
-export OIDC_ISSUER='https://<issuer>'
+Register a public client named `authunnel-cli` with an S256 PKCE callback of `http://127.0.0.1:38081/callback`. Configure the IdP to issue access tokens for `authunnel-server` with a non-empty `sub` and to allow the scopes `openid offline_access`. For providers requiring an explicit audience or resource parameter, publish it with `--client-audience` or `--client-resource`. [Provider-specific registration](docs/DEPLOYMENT.md#oidc-client-registration)
+
+Run on the bastion with the released server binary on your path. Replace the issuer and certificate paths with your own.
+
+```sh
+export OIDC_ISSUER='https://idp.example.com/realms/authunnel'
 export TOKEN_AUDIENCE='authunnel-server'
 export TLS_CERT_FILE='/etc/authunnel/tls/server.crt'
 export TLS_KEY_FILE='/etc/authunnel/tls/server.key'
 
-cd server && CGO_ENABLED=0 go run . --allow '*.internal:22'
+authunnel-server --client-id authunnel-cli --client-redirect-port 38081 \
+  --client-default-scopes 'openid offline_access' --allow 'build.internal:22'
 ```
-
-**Egress posture is required at startup.** Either pass one or more `--allow` rules (recommended) or pass `--allow-open-egress` to explicitly opt into open mode. Running without either is rejected — see the "Security Posture" section above.
 
 ### Managed OIDC client mode
 
-This is the intended `ssh` workflow.
-
-Example SSH config entry:
+Install `authunnel-client` on your path. Add this entry to `~/.ssh/config`, using your SSH account on the destination host. Keep `ProxyCommand` on one line.
 
 ```sshconfig
 Host internal-host
-  HostName internal-host
+  HostName build.internal
+  Port 22
   User myuser
-  ProxyCommand /path/to/authunnel-client \
-    --tunnel-url https://localhost:8443/protected/tunnel \
-    --proxycommand %h %p
+  ProxyCommand authunnel-client --tunnel-url https://bastion.example.com:8443/protected/tunnel --proxycommand %h %p
 ```
 
-The issuer, client ID, scopes and audience come from the server. Pass them explicitly
-(`--oidc-client-id`, and either `--oidc-issuer` or `--oidc-metadata-url`, …) if the
-server is run with `--no-resource-metadata`, or to override what it publishes.
+Run `ssh internal-host`. OpenSSH passes `build.internal 22` to Authunnel. On first use the client discovers the login settings from the bastion and opens the browser. After login, SSH verifies the destination's host key and requests the usual SSH credentials.
 
-On Windows with OpenSSH, use the full path with backslashes and quote it if it contains spaces:
+On Windows, the same entry works with `authunnel-client.exe` on your path. For an installation under `Program Files`, use this `ProxyCommand` line.
 
 ```sshconfig
-Host internal-host
-  HostName internal-host
-  User myuser
-  ProxyCommand "C:\path\to\authunnel-client.exe" --tunnel-url https://... --proxycommand %h %p
+  ProxyCommand "C:\Program Files\Authunnel\authunnel-client.exe" --tunnel-url https://bastion.example.com:8443/protected/tunnel --proxycommand %h %p
 ```
 
 Client flags override published values. Supplying the client ID and either an issuer or a metadata URL skips the tunnel-server lookup entirely, including its optional hints.

@@ -6,7 +6,7 @@ The **server** runs on Linux and macOS. The examples below use `go run` from a s
 
 ## Start server
 
-Choose one TLS mode. All modes also accept `--oidc-issuer`, `--token-audience`, `--listen-addr`, `--log-level`, and `--allow`.
+Choose one TLS mode below. For a server command paired with a working OpenSSH configuration, see the [SSH quickstart](../README.md#start-server).
 
 **Egress posture is required at startup.** Either pass one or more `--allow` rules (recommended) or pass `--allow-open-egress` to explicitly opt into open mode. Running without either is rejected — see the [Security Posture](../README.md#security-posture) section of the README.
 
