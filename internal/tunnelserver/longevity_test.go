@@ -147,7 +147,7 @@ func TestTokenRefreshAccepted(t *testing.T) {
 	// Send a refresh.
 	err := clientConn.SendControl(wsconn.ControlMessage{
 		Type: "token_refresh",
-		Data: mustMarshal(map[string]string{"access_token": "fresh-token"}),
+		Data: json.RawMessage(`{"access_token":"fresh-token"}`),
 	})
 	if err != nil {
 		t.Fatalf("send token_refresh: %v", err)
@@ -209,7 +209,7 @@ func TestTokenRefreshRejectedInvalidToken(t *testing.T) {
 	// Send a refresh with a token the validator doesn't recognise.
 	err := clientConn.SendControl(wsconn.ControlMessage{
 		Type: "token_refresh",
-		Data: mustMarshal(map[string]string{"access_token": "bogus-token"}),
+		Data: json.RawMessage(`{"access_token":"bogus-token"}`),
 	})
 	if err != nil {
 		t.Fatalf("send token_refresh: %v", err)
@@ -253,7 +253,7 @@ func TestTokenRefreshRejectedSubjectMismatch(t *testing.T) {
 
 	err := clientConn.SendControl(wsconn.ControlMessage{
 		Type: "token_refresh",
-		Data: mustMarshal(map[string]string{"access_token": "other-user-token"}),
+		Data: json.RawMessage(`{"access_token":"other-user-token"}`),
 	})
 	if err != nil {
 		t.Fatalf("send token_refresh: %v", err)
@@ -313,7 +313,7 @@ func TestTokenRefreshAcceptedFutureNbfWithinDeadline(t *testing.T) {
 
 	err := clientConn.SendControl(wsconn.ControlMessage{
 		Type: "token_refresh",
-		Data: mustMarshal(map[string]string{"access_token": "fresh-token"}),
+		Data: json.RawMessage(`{"access_token":"fresh-token"}`),
 	})
 	if err != nil {
 		t.Fatalf("send token_refresh: %v", err)
@@ -378,7 +378,7 @@ func TestTokenRefreshRejectedNbfAfterDeadline(t *testing.T) {
 
 	err := clientConn.SendControl(wsconn.ControlMessage{
 		Type: "token_refresh",
-		Data: mustMarshal(map[string]string{"access_token": "future-token"}),
+		Data: json.RawMessage(`{"access_token":"future-token"}`),
 	})
 	if err != nil {
 		t.Fatalf("send token_refresh: %v", err)
@@ -419,7 +419,7 @@ func TestTokenRefreshRejectedEmptyPayload(t *testing.T) {
 	// Send refresh with empty access_token.
 	err := clientConn.SendControl(wsconn.ControlMessage{
 		Type: "token_refresh",
-		Data: mustMarshal(map[string]string{"access_token": ""}),
+		Data: json.RawMessage(`{"access_token":""}`),
 	})
 	if err != nil {
 		t.Fatalf("send token_refresh: %v", err)
@@ -465,7 +465,7 @@ func TestTokenRefreshRejectedWhenExpiryNotEnforced(t *testing.T) {
 
 	err := clientConn.SendControl(wsconn.ControlMessage{
 		Type: "token_refresh",
-		Data: mustMarshal(map[string]string{"access_token": "fresh-token"}),
+		Data: json.RawMessage(`{"access_token":"fresh-token"}`),
 	})
 	if err != nil {
 		t.Fatalf("send token_refresh: %v", err)
@@ -516,7 +516,7 @@ func TestTokenRefreshSameExpiryBeforeWarningKeepsTimer(t *testing.T) {
 	// Send a proactive same-expiry refresh immediately (well before warning window).
 	err := clientConn.SendControl(wsconn.ControlMessage{
 		Type: "token_refresh",
-		Data: mustMarshal(map[string]string{"access_token": "cached-token"}),
+		Data: json.RawMessage(`{"access_token":"cached-token"}`),
 	})
 	if err != nil {
 		t.Fatalf("send token_refresh: %v", err)
@@ -579,7 +579,7 @@ func TestTokenRefreshAcceptsSameExpiry(t *testing.T) {
 
 	err := clientConn.SendControl(wsconn.ControlMessage{
 		Type: "token_refresh",
-		Data: mustMarshal(map[string]string{"access_token": "same-exp-token"}),
+		Data: json.RawMessage(`{"access_token":"same-exp-token"}`),
 	})
 	if err != nil {
 		t.Fatalf("send token_refresh: %v", err)
@@ -630,7 +630,7 @@ func TestTokenRefreshRejectedExpiryReduced(t *testing.T) {
 
 	err := clientConn.SendControl(wsconn.ControlMessage{
 		Type: "token_refresh",
-		Data: mustMarshal(map[string]string{"access_token": "earlier-exp-token"}),
+		Data: json.RawMessage(`{"access_token":"earlier-exp-token"}`),
 	})
 	if err != nil {
 		t.Fatalf("send token_refresh: %v", err)
@@ -725,7 +725,7 @@ func TestTokenRefreshResetsDeadlineTimer(t *testing.T) {
 	// Send refresh immediately — before the warning or deadline can fire.
 	err := clientConn.SendControl(wsconn.ControlMessage{
 		Type: "token_refresh",
-		Data: mustMarshal(map[string]string{"access_token": "fresh-token"}),
+		Data: json.RawMessage(`{"access_token":"fresh-token"}`),
 	})
 	if err != nil {
 		t.Fatalf("send token_refresh: %v", err)
@@ -813,7 +813,7 @@ func TestTokenRefreshDefersWarningWhenInsideWarningWindow(t *testing.T) {
 	// Refresh the token.
 	err := clientConn.SendControl(wsconn.ControlMessage{
 		Type: "token_refresh",
-		Data: mustMarshal(map[string]string{"access_token": "fresh-token"}),
+		Data: json.RawMessage(`{"access_token":"fresh-token"}`),
 	})
 	if err != nil {
 		t.Fatalf("send token_refresh: %v", err)
@@ -902,7 +902,7 @@ func TestExpiryGraceWarningGTGraceRetriesUntilNewToken(t *testing.T) {
 	// 2. Client refreshes with cached (same-exp) token.
 	err := clientConn.SendControl(wsconn.ControlMessage{
 		Type: "token_refresh",
-		Data: mustMarshal(map[string]string{"access_token": "cached-token"}),
+		Data: json.RawMessage(`{"access_token":"cached-token"}`),
 	})
 	if err != nil {
 		t.Fatalf("send cached token_refresh: %v", err)
@@ -931,7 +931,7 @@ func TestExpiryGraceWarningGTGraceRetriesUntilNewToken(t *testing.T) {
 	// 4. Client refreshes with a genuinely new token.
 	err = clientConn.SendControl(wsconn.ControlMessage{
 		Type: "token_refresh",
-		Data: mustMarshal(map[string]string{"access_token": "new-token"}),
+		Data: json.RawMessage(`{"access_token":"new-token"}`),
 	})
 	if err != nil {
 		t.Fatalf("send new token_refresh: %v", err)

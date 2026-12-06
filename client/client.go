@@ -797,12 +797,10 @@ func handleControlMessages(ctx context.Context, conn *wsconn.MultiplexConn, sour
 				return
 			}
 			switch msg.Type {
-			case "expiry_warning":
-				var payload struct {
-					Reason string `json:"reason"`
-				}
+			case wsconn.TypeExpiryWarning:
+				var payload wsconn.ExpiryWarning
 				_ = json.Unmarshal(msg.Data, &payload)
-				if payload.Reason != "token" {
+				if payload.Reason != wsconn.WarningTokenExpiry {
 					log.Printf("server warning: connection expiring due to %q", payload.Reason)
 					continue
 				}
@@ -811,41 +809,27 @@ func handleControlMessages(ctx context.Context, conn *wsconn.MultiplexConn, sour
 					log.Printf("token refresh failed: %v", err)
 					continue
 				}
-				tokenData, _ := json.Marshal(map[string]string{"access_token": newToken})
-				if err := conn.SendControl(wsconn.ControlMessage{
-					Type: "token_refresh",
-					Data: tokenData,
-				}); err != nil {
+				if err := conn.SendControl(wsconn.NewTokenRefresh(newToken)); err != nil {
 					log.Printf("failed to send refreshed token: %v", err)
 				}
-			case "token_accepted":
+			case wsconn.TypeTokenAccepted:
 				// Routine success is silent. It happens every token lifetime,
 				// and under ssh stderr is the user's interactive session, so
 				// the output is kept for warnings and failures.
 				//
-				// A refresh that moved nothing is not routine success. Access
-				// tokens are opaque to this client, so the server is the only
-				// party that can tell us the deadline did not move, and
-				// silence here would read as success. An older server omits
-				// the field, which decodes to false and keeps this quiet, so
-				// the two sides need not be upgraded together.
-				var payload struct {
-					NotExtended bool `json:"not_extended"`
-				}
+				// Access tokens are opaque to this client. Only the server
+				// can tell it that the deadline did not move.
+				var payload wsconn.TokenAccepted
 				_ = json.Unmarshal(msg.Data, &payload)
 				if payload.NotExtended {
 					log.Println("server accepted the token but the connection deadline did not move: the refresh may not have reached the provider, or the provider reissued the same token")
 				}
-			case "token_rejected":
-				var payload struct {
-					Reason string `json:"reason"`
-				}
+			case wsconn.TypeTokenRejected:
+				var payload wsconn.ReasonPayload
 				_ = json.Unmarshal(msg.Data, &payload)
 				log.Printf("server rejected token refresh: %q", payload.Reason)
-			case "disconnect":
-				var payload struct {
-					Reason string `json:"reason"`
-				}
+			case wsconn.TypeDisconnect:
+				var payload wsconn.ReasonPayload
 				_ = json.Unmarshal(msg.Data, &payload)
 				log.Printf("server disconnecting: %q", payload.Reason)
 				_ = conn.Close()

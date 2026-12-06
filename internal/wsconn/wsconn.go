@@ -25,12 +25,6 @@ import (
 // allow arbitrary binary (SOCKS5) frame sizes.
 const maxControlFrameSize int64 = 64 * 1024
 
-// ControlMessage is a JSON envelope sent over WebSocket text frames.
-type ControlMessage struct {
-	Type string          `json:"type"`
-	Data json.RawMessage `json:"data,omitempty"`
-}
-
 // MultiplexConn wraps a *websocket.Conn as a net.Conn for binary (SOCKS5) data,
 // while routing text frames to a separate control channel.
 type MultiplexConn struct {

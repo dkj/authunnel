@@ -588,74 +588,45 @@ func manageTunnelLongevity(
 
 		case <-tokenWarnTimer.C:
 			logger.Info("token_expiry_warning_sent", slog.Time("expires_at", connDeadline))
-			enqueue(wsconn.ControlMessage{
-				Type: "expiry_warning",
-				Data: mustMarshal(map[string]string{
-					"reason":     "token",
-					"expires_at": connDeadline.Format(time.RFC3339),
-				}),
-			})
+			enqueue(wsconn.NewExpiryWarning(wsconn.WarningTokenExpiry, connDeadline))
 
 		case <-tokenDeadlineTimer.C:
 			logger.Info("tunnel_closing_token_expired")
 			cancel()
-			enqueue(wsconn.ControlMessage{
-				Type: "disconnect",
-				Data: mustMarshal(map[string]string{"reason": "token_expired"}),
-			})
+			enqueue(wsconn.NewDisconnect("token_expired"))
 			return
 
 		case <-maxWarnTimer.C:
 			maxDeadline := tunnelStart.Add(cfg.MaxDuration)
 			logger.Info("max_duration_warning_sent", slog.Time("expires_at", maxDeadline))
-			enqueue(wsconn.ControlMessage{
-				Type: "expiry_warning",
-				Data: mustMarshal(map[string]string{
-					"reason":     "max_duration",
-					"expires_at": maxDeadline.Format(time.RFC3339),
-				}),
-			})
+			enqueue(wsconn.NewExpiryWarning(wsconn.WarningMaxDuration, maxDeadline))
 
 		case <-maxDeadlineTimer.C:
 			logger.Info("tunnel_closing_max_duration")
 			cancel()
-			enqueue(wsconn.ControlMessage{
-				Type: "disconnect",
-				Data: mustMarshal(map[string]string{"reason": "max_duration_reached"}),
-			})
+			enqueue(wsconn.NewDisconnect("max_duration_reached"))
 			return
 
 		case msg, ok := <-conn.ControlChan():
 			if !ok {
 				return
 			}
-			if msg.Type != "token_refresh" {
+			if msg.Type != wsconn.TypeTokenRefresh {
 				continue
 			}
-			var payload struct {
-				AccessToken string `json:"access_token"`
-			}
+			var payload wsconn.TokenRefresh
 			if err := json.Unmarshal(msg.Data, &payload); err != nil || payload.AccessToken == "" {
-				enqueue(wsconn.ControlMessage{
-					Type: "token_rejected",
-					Data: mustMarshal(map[string]string{"reason": "invalid_payload"}),
-				})
+				enqueue(wsconn.NewTokenRejected("invalid_payload"))
 				continue
 			}
 			if !cfg.ImplementsExpiry {
-				enqueue(wsconn.ControlMessage{
-					Type: "token_rejected",
-					Data: mustMarshal(map[string]string{"reason": "token_expiry_not_enforced"}),
-				})
+				enqueue(wsconn.NewTokenRejected("token_expiry_not_enforced"))
 				continue
 			}
 			newClaims, err := validator.ValidateAccessToken(ctx, payload.AccessToken)
 			if err != nil {
 				logger.Warn("token_refresh_rejected", slog.String("error", err.Error()))
-				enqueue(wsconn.ControlMessage{
-					Type: "token_rejected",
-					Data: mustMarshal(map[string]string{"reason": "validation_failed"}),
-				})
+				enqueue(wsconn.NewTokenRejected("validation_failed"))
 				continue
 			}
 			// A future-nbf token is admissible on refresh only if it
@@ -669,10 +640,7 @@ func manageTunnelLongevity(
 			// the configured deadline beyond exp + grace.
 			if err := checkTokenUsableBy(newClaims, connDeadline); err != nil {
 				logger.Warn("token_refresh_rejected_not_yet_valid", slog.String("error", err.Error()))
-				enqueue(wsconn.ControlMessage{
-					Type: "token_rejected",
-					Data: mustMarshal(map[string]string{"reason": "not_yet_valid"}),
-				})
+				enqueue(wsconn.NewTokenRejected("not_yet_valid"))
 				continue
 			}
 			if newClaims.Subject != originalSubject {
@@ -680,10 +648,7 @@ func manageTunnelLongevity(
 					slog.String("original", originalSubject),
 					slog.String("received", newClaims.Subject),
 				)
-				enqueue(wsconn.ControlMessage{
-					Type: "token_rejected",
-					Data: mustMarshal(map[string]string{"reason": "subject_mismatch"}),
-				})
+				enqueue(wsconn.NewTokenRejected("subject_mismatch"))
 				continue
 			}
 
@@ -693,10 +658,7 @@ func manageTunnelLongevity(
 					slog.Time("current", tokenExpiry),
 					slog.Time("received", newExpiry),
 				)
-				enqueue(wsconn.ControlMessage{
-					Type: "token_rejected",
-					Data: mustMarshal(map[string]string{"reason": "expiry_reduced"}),
-				})
+				enqueue(wsconn.NewTokenRejected("expiry_reduced"))
 				continue
 			}
 
@@ -732,20 +694,7 @@ func manageTunnelLongevity(
 				// Warn, not Info: a refresh that moves nothing is a condition
 				// an operator wants to see.
 				logger.Warn("token_refresh_accepted_unchanged", slog.Time("expiry", connDeadline))
-				// not_extended tells the client its refresh achieved nothing.
-				// It cannot work that out alone: access tokens are opaque to
-				// it, so without this it would read an acceptance as success.
-				// Stated negatively so that absence means "extended" — an
-				// older server omits the field, and a client decoding it into
-				// a bool then stays quiet rather than warning on every
-				// successful refresh.
-				enqueue(wsconn.ControlMessage{
-					Type: "token_accepted",
-					Data: mustMarshal(map[string]any{
-						"expires_at":   connDeadline.Format(time.RFC3339),
-						"not_extended": true,
-					}),
-				})
+				enqueue(wsconn.NewTokenAccepted(connDeadline, true))
 				continue
 			}
 
@@ -766,10 +715,7 @@ func manageTunnelLongevity(
 			}
 			tokenDeadlineTimer = time.NewTimer(remaining)
 			logger.Info("token_refresh_accepted", slog.Time("new_expiry", connDeadline))
-			enqueue(wsconn.ControlMessage{
-				Type: "token_accepted",
-				Data: mustMarshal(map[string]string{"expires_at": connDeadline.Format(time.RFC3339)}),
-			})
+			enqueue(wsconn.NewTokenAccepted(connDeadline, false))
 		}
 	}
 }
@@ -794,14 +740,6 @@ func stoppedTimer() *time.Timer {
 	t := time.NewTimer(0)
 	t.Stop()
 	return t
-}
-
-func mustMarshal(v any) json.RawMessage {
-	data, err := json.Marshal(v)
-	if err != nil {
-		panic(err)
-	}
-	return data
 }
 
 // checkWebSocketRequest rejects requests that should never reach the
