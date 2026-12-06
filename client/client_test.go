@@ -76,6 +76,77 @@ func TestProxyForwardsBidirectionalTraffic(t *testing.T) {
 	}
 }
 
+func TestHandleSOCKSClientClosesLocalConnOnSetupError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "at capacity", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	for _, tc := range []struct {
+		name   string
+		source *fakeTokenSource
+		want   string
+	}{
+		{"token", &fakeTokenSource{err: errors.New("no token")}, "resolve access token: no token"},
+		{"dial", &fakeTokenSource{token: "test"}, "websocket dial failed: tunnel server at capacity"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			local, peer := net.Pipe()
+			defer local.Close()
+			defer peer.Close()
+			if err := peer.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			err := handleSOCKSClient(t.Context(), clientConfig{TunnelURL: srv.URL}, tc.source, local)
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("setup error = %v, want %q", err, tc.want)
+			}
+			if _, err := peer.Read(make([]byte, 1)); err != io.EOF {
+				t.Fatalf("local peer read = %v, want EOF", err)
+			}
+		})
+	}
+}
+
+func TestProxyCommandClosesWebSocketAfterRejectedConnect(t *testing.T) {
+	done := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(done)
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.CloseNow()
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		// Accept the greeting, then reject the CONNECT request with "connection refused".
+		for _, reply := range [][]byte{{5, 0}, {5, 5, 0, 1, 0, 0, 0, 0, 0, 0}} {
+			if _, _, err := conn.Read(ctx); err != nil {
+				t.Error(err)
+				return
+			}
+			if err := conn.Write(ctx, websocket.MessageBinary, reply); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+		if _, _, err := conn.Read(ctx); websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+			t.Errorf("server read after rejected CONNECT = %v, want normal WebSocket close", err)
+		}
+	}))
+	defer srv.Close()
+	cfg := clientConfig{TunnelURL: srv.URL, TargetHost: "example.com", TargetPort: 22}
+	err := runProxyCommandMode(t.Context(), cfg, &fakeTokenSource{token: "test"})
+	if err == nil || err.Error() != "socks5 connect failed: connect rejected with reply code 5" {
+		t.Fatalf("unexpected CONNECT result: %v", err)
+	}
+	select {
+	case <-done:
+	case <-time.After(6 * time.Second):
+		t.Fatal("server did not observe WebSocket closure")
+	}
+}
+
 // TestBuildSOCKS5ConnectRequestDomain ensures hostname-based CONNECT requests
 // are encoded with the expected domain ATYP and destination port bytes.
 func TestBuildSOCKS5ConnectRequestDomain(t *testing.T) {
