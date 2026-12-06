@@ -547,6 +547,7 @@ func tightenUnixSocketPermissions(unixSocketPath string) error {
 	return nil
 }
 
+// handleSOCKSClient owns localConn and closes it even if tunnel setup fails.
 func handleSOCKSClient(ctx context.Context, cfg clientConfig, source authTokenSource, localConn net.Conn) error {
 	defer localConn.Close()
 	remoteConn, cleanup, err := openClientTunnel(ctx, cfg, source)
@@ -582,10 +583,14 @@ func runProxyCommandMode(ctx context.Context, cfg clientConfig, source authToken
 	return nil
 }
 
-// openClientTunnel starts the control handler for one authenticated tunnel.
-// Callers defer cleanup: it closes the multiplexed connection, cancels the
-// handler's context even if reads stopped mid-handshake, then closes the raw
-// WebSocket immediately if it is still open.
+// openClientTunnel resolves the access token, dials with token-rejection recovery,
+// and starts the control handler. Each tunnel gets its own context because the
+// Unix-socket listener can keep serving after the tunnel ends.
+//
+// Callers defer cleanup. It closes the multiplexed connection, then cancels the
+// tunnel context so the handler exits even if reads stopped during the SOCKS5
+// handshake and ControlChan is still open. Finally, CloseNow closes the underlying
+// WebSocket immediately if it is still open, without a WebSocket close handshake.
 func openClientTunnel(ctx context.Context, cfg clientConfig, source authTokenSource) (*wsconn.MultiplexConn, func(), error) {
 	token, err := source.AccessToken(ctx, true)
 	if err != nil {
