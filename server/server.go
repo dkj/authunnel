@@ -520,7 +520,8 @@ func parseServerConfig(args []string, getenv func(string) string) (serverConfig,
 	}
 	fs := flag.NewFlagSet("authunnel-server", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	if err := registerServerValueFlags(fs, &cfg, getenv); err != nil {
+	// Validate these environment defaults before handling help, version, or flag overrides.
+	if err := applyEnvAndRegisterValueFlags(fs, &cfg, getenv); err != nil {
 		return cfg, err
 	}
 
@@ -816,59 +817,45 @@ func parseServerConfig(args []string, getenv func(string) string) (serverConfig,
 	return cfg, nil
 }
 
-// registerServerValueFlags applies nonempty environment defaults in error-reporting
-// order, before help, version, or flag overrides. Each flag reuses its default's setter.
-func registerServerValueFlags(fs *flag.FlagSet, cfg *serverConfig, getenv func(string) string) error {
+func applyEnvAndRegisterValueFlags(fs *flag.FlagSet, cfg *serverConfig, getenv func(string) string) error {
+	// Table order determines which invalid environment value is reported first.
 	options := []struct {
-		flag, env, usage string
-		set              func(string) error
+		flag, env string
+		set       func(string) error
 	}{
 		{"client-default-scopes", "CLIENT_DEFAULT_SCOPES",
-			"Space-delimited scopes clients should request when they configure none, published to clients; a client's own --oidc-scopes wins (env: CLIENT_DEFAULT_SCOPES)",
 			func(value string) error {
 				cfg.ClientDefaultScopes = strings.Fields(value)
 				return nil
 			}},
 		// ResourceMetadataConfig.Validate checks the port range after flag overrides.
 		{"client-redirect-port", "CLIENT_REDIRECT_PORT",
-			"Fixed loopback port clients should listen on for the OIDC callback, for IdPs that match the registered callback URL exactly, port included; 0 publishes none and a client's own --oidc-redirect-port wins (env: CLIENT_REDIRECT_PORT)",
 			setParsed(&cfg.ClientRedirectPort, strconv.Atoi)},
 		{"max-connection-duration", "MAX_CONNECTION_DURATION",
-			"Hard maximum tunnel lifetime, e.g. 4h or 30m; 0 = unlimited",
 			setParsed(&cfg.MaxConnectionDuration, parseNonNegativeDuration)},
 		{"expiry-warning", "EXPIRY_WARNING",
-			"Warning period before either longevity limit (default: 3m)",
 			setParsed(&cfg.ExpiryWarning, parseNonNegativeDuration)},
 		{"expiry-grace", "EXPIRY_GRACE",
-			"Grace period beyond token exp, when a refresh cannot return a later exp (default: 0, max 1h)",
 			setParsed(&cfg.ExpiryGrace, parseExpiryGrace)},
 		{"max-concurrent-tunnels", "MAX_CONCURRENT_TUNNELS",
-			"Maximum concurrent tunnels across all users; 0 = unlimited",
 			setParsed(&cfg.MaxConcurrentTunnels, parseNonNegativeInt)},
 		{"max-tunnels-per-user", "MAX_TUNNELS_PER_USER",
-			"Maximum concurrent tunnels per user (subject); 0 = unlimited",
 			setParsed(&cfg.MaxTunnelsPerUser, parseNonNegativeInt)},
 		{"tunnel-open-rate", "TUNNEL_OPEN_RATE",
-			"Sustained tunnel-open rate per user in tunnels/second; 0 = disabled, max 10000",
 			setParsed(&cfg.TunnelOpenRate, parseRate)},
 		{"tunnel-open-burst", "TUNNEL_OPEN_BURST",
-			"Burst size for --tunnel-open-rate; defaults to ceil(rate) when rate > 0, max 10000",
 			setParsed(&cfg.TunnelOpenBurst, parseBurst)},
 		{"dial-timeout", "DIAL_TIMEOUT",
-			"Per-outbound-dial timeout, e.g. 10s; 0 = unlimited (not recommended)",
 			setParsed(&cfg.DialTimeout, parseNonNegativeDuration)},
 		{"preauth-rate", "PREAUTH_RATE",
-			"Per-source-IP rate limit on every authenticated route (/protected, /protected/, any /protected/*, and /protected/tunnel) before token parsing, requests/second; 0 = disabled, max 10000",
 			setParsed(&cfg.PreAuthRate, parseRate)},
 		{"preauth-burst", "PREAUTH_BURST",
-			"Burst size for --preauth-rate; defaults to ceil(rate) when rate > 0, max 10000",
 			setParsed(&cfg.PreAuthBurst, parseBurst)},
 		{"preauth-trust-forwarded-for", "PREAUTH_TRUST_FORWARDED_FOR",
-			"How the pre-auth limiter derives the client IP from X-Forwarded-For: off (default; bucket by TCP peer), leftmost (client claim, spoofable), rightmost (immediate trusted proxy; recommended for a single reverse proxy), or single-hop (require exactly one entry). Decoupled from the listening mode; valid in TLS modes too",
 			setParsed(&cfg.PreAuthForwardedFor, tunnelserver.ParseForwardedForMode)},
 	}
 	for _, opt := range options {
-		fs.Func(opt.flag, opt.usage, opt.set)
+		fs.Func(opt.flag, "", opt.set) // serverUsage provides the CLI help.
 		if raw := getenv(opt.env); raw != "" {
 			if err := opt.set(raw); err != nil {
 				return fmt.Errorf("%s: %w", opt.env, err)
@@ -913,6 +900,8 @@ func parseNonNegativeInt(raw string) (int, error) {
 	return n, err
 }
 
+// ParseFloat accepts NaN and both infinities. Requiring a finite, capped rate
+// keeps ceil(rate) within the allowed burst range before conversion to int.
 func parseRate(raw string) (float64, error) {
 	rate, err := strconv.ParseFloat(raw, 64)
 	if err == nil && (math.IsNaN(rate) || math.IsInf(rate, 0) || rate < 0 || rate > maxTunnelOpenRate) {
@@ -921,6 +910,7 @@ func parseRate(raw string) (float64, error) {
 	return rate, err
 }
 
+// An explicit burst has the same upper bound as a burst derived from the maximum rate.
 func parseBurst(raw string) (int, error) {
 	n, err := strconv.Atoi(raw)
 	if err == nil && (n < 0 || n > maxTunnelOpenRate) {
