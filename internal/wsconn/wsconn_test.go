@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +13,7 @@ import (
 	"github.com/coder/websocket"
 
 	"authunnel/internal/wsconn"
+	"authunnel/internal/wstest"
 )
 
 // Keep these frames literal so a coordinated change to both peers still reveals
@@ -50,11 +49,7 @@ func dialTestServer(t *testing.T) (server *wsconn.MultiplexConn, client *wsconn.
 	t.Helper()
 	serverReady := make(chan *wsconn.MultiplexConn, 1)
 
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen on IPv4 loopback: %v", err)
-	}
-	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts := wstest.NewUnstartedIPv4Server(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			t.Errorf("server websocket accept: %v", err)
@@ -64,7 +59,6 @@ func dialTestServer(t *testing.T) (server *wsconn.MultiplexConn, client *wsconn.
 		serverReady <- mc
 		<-r.Context().Done()
 	}))
-	ts.Listener = ln
 	ts.Start()
 	t.Cleanup(ts.Close)
 
@@ -351,11 +345,7 @@ func TestOversizedControlFrameDiscarded(t *testing.T) {
 	// (which would JSON-marshal a reasonable-sized struct).
 	serverReady := make(chan *websocket.Conn, 1)
 
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts := wstest.NewUnstartedIPv4Server(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			t.Errorf("accept: %v", err)
@@ -364,7 +354,6 @@ func TestOversizedControlFrameDiscarded(t *testing.T) {
 		serverReady <- c
 		<-r.Context().Done()
 	}))
-	ts.Listener = ln
 	ts.Start()
 	t.Cleanup(ts.Close)
 

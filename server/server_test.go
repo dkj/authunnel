@@ -28,6 +28,7 @@ import (
 
 	"authunnel/internal/tunnelserver"
 	"authunnel/internal/wsconn"
+	"authunnel/internal/wstest"
 )
 
 func TestParseServerConfigReadsFlagsAndEnv(t *testing.T) {
@@ -691,12 +692,7 @@ func writeJSON(t *testing.T, w http.ResponseWriter, payload any) {
 
 func newIPv4TestServer(t *testing.T, handler http.Handler) *httptest.Server {
 	t.Helper()
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen on IPv4 loopback: %v", err)
-	}
-	server := httptest.NewUnstartedServer(handler)
-	server.Listener = listener
+	server := wstest.NewUnstartedIPv4Server(t, handler)
 	server.Start()
 	t.Cleanup(server.Close)
 	return server

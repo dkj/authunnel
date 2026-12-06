@@ -23,6 +23,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"authunnel/internal/wstest"
 )
 
 func TestParseClientConfigHelpFlag(t *testing.T) {
@@ -1151,12 +1153,7 @@ func freeLoopbackPortForTest(t *testing.T) int {
 
 func newIPv4TestServer(t *testing.T, handler http.Handler) *httptest.Server {
 	t.Helper()
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen on IPv4 loopback: %v", err)
-	}
-	server := httptest.NewUnstartedServer(handler)
-	server.Listener = listener
+	server := wstest.NewUnstartedIPv4Server(t, handler)
 	server.Start()
 	t.Cleanup(server.Close)
 	return server
@@ -1164,12 +1161,7 @@ func newIPv4TestServer(t *testing.T, handler http.Handler) *httptest.Server {
 
 func newIPv4TLSTestServer(t *testing.T, handler http.Handler) *httptest.Server {
 	t.Helper()
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen on IPv4 loopback: %v", err)
-	}
-	server := httptest.NewUnstartedServer(handler)
-	server.Listener = listener
+	server := wstest.NewUnstartedIPv4Server(t, handler)
 	server.StartTLS()
 	t.Cleanup(server.Close)
 	return server
