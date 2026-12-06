@@ -40,22 +40,16 @@ Every stack also deploys an **isolated backend host**: a plain EC2 instance
 running stock `sshd`, whose security group accepts port 22 only from the
 authunnel-server nodes' security group — no public SSH, no other path in.
 This is the scenario authunnel is actually for (see the "Managed OIDC client
-mode" `ProxyCommand` pattern in the main [README](../README.md)): point
-`authunnel-client` at the isolated host's private IP (stack output
-`IsolatedHostPrivateIp`) through the tunnel, e.g.
+mode" `ProxyCommand` pattern in the main [README](../README.md)): replace `10.0.1.25` below with the stack's `IsolatedHostPrivateIp` output and `tunnel.example.com` with its public hostname. This entry assumes the stack publishes a client ID.
 
 ```sshconfig
 Host isolated-host
-  HostName <IsolatedHostPrivateIp output>
+  HostName 10.0.1.25
   User ec2-user
-  ProxyCommand /path/to/authunnel-client \
-    --tunnel-url https://<tunnel endpoint>/protected/tunnel \
-    --oidc-issuer <issuer> \
-    --oidc-client-id <client-id> \
-    --proxycommand %h %p
+  ProxyCommand authunnel-client --tunnel-url https://tunnel.example.com/protected/tunnel --proxycommand %h %p
 ```
 
-then `ssh isolated-host`. There is no other way to reach it.
+Run `ssh isolated-host`. If you left the stack's `ClientId` parameter blank, add `--oidc-client-id YOUR_CLIENT_ID` before `--proxycommand` on the same line.
 
 Every stack's `ClientCommand` output prints a ready-to-run one-line
 equivalent (`ssh -o ProxyCommand='authunnel-client ...' ec2-user@<IsolatedHostPrivateIp>`),
