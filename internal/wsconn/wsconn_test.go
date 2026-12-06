@@ -17,6 +17,33 @@ import (
 	"authunnel/internal/wsconn"
 )
 
+// Keep these frames literal so a coordinated change to both peers still reveals
+// a wire-format change. The deadline includes subseconds to exercise the RFC3339
+// formatting used by the original senders.
+func TestControlMessageWireFormat(t *testing.T) {
+	deadline := time.Date(2026, 4, 14, 22, 56, 0, 123456789, time.UTC)
+	for _, tt := range []struct {
+		message wsconn.ControlMessage
+		wire    string
+	}{
+		{wsconn.NewExpiryWarning(wsconn.WarningTokenExpiry, deadline), `{"type":"expiry_warning","data":{"expires_at":"2026-04-14T22:56:00Z","reason":"token"}}`},
+		{wsconn.NewExpiryWarning(wsconn.WarningMaxDuration, deadline), `{"type":"expiry_warning","data":{"expires_at":"2026-04-14T22:56:00Z","reason":"max_duration"}}`},
+		{wsconn.NewTokenRefresh("example"), `{"type":"token_refresh","data":{"access_token":"example"}}`},
+		{wsconn.NewTokenAccepted(deadline, false), `{"type":"token_accepted","data":{"expires_at":"2026-04-14T22:56:00Z"}}`},
+		{wsconn.NewTokenAccepted(deadline, true), `{"type":"token_accepted","data":{"expires_at":"2026-04-14T22:56:00Z","not_extended":true}}`},
+		{wsconn.NewTokenRejected("invalid_payload"), `{"type":"token_rejected","data":{"reason":"invalid_payload"}}`},
+		{wsconn.NewDisconnect("token_expired"), `{"type":"disconnect","data":{"reason":"token_expired"}}`},
+	} {
+		got, err := json.Marshal(tt.message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != tt.wire {
+			t.Errorf("encoded %s, want %s", got, tt.wire)
+		}
+	}
+}
+
 // dialTestServer starts an httptest server that upgrades to WebSocket and
 // returns the server-side MultiplexConn along with a client-side MultiplexConn.
 func dialTestServer(t *testing.T) (server *wsconn.MultiplexConn, client *wsconn.MultiplexConn) {

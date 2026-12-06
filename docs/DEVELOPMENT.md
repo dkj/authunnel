@@ -32,6 +32,7 @@ flows are easy to locate.
   - HTTP route setup for protected endpoints
   - websocket-to-SOCKS bridge wiring
   - connection longevity management: token-expiry and max-duration enforcement, token refresh validation with subject pinning
+- [`internal/wsconn/control.go`](../internal/wsconn/control.go) defines the control message names and JSON payloads shared by client and server.
 - [`internal/wsconn/wsconn.go`](../internal/wsconn/wsconn.go)
   - `MultiplexConn` adapter: wraps a `*websocket.Conn` as `net.Conn` for binary SOCKS5 data, routing text frames to a control channel for longevity messages (expiry warnings, disconnect, token refresh)
 
