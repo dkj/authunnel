@@ -3,7 +3,6 @@ package tunnelserver
 import (
 	"fmt"
 	"log/slog"
-	"math"
 	"net"
 	"net/http"
 	"strings"
@@ -97,17 +96,7 @@ func (p *PreAuthLimiter) Allow(key string) (ok bool, retryAfter time.Duration) {
 		p.entries[key] = limiter
 	}
 
-	now := p.clock()
-	r := limiter.ReserveN(now, 1)
-	if !r.OK() {
-		return false, time.Second
-	}
-	delay := r.DelayFrom(now)
-	if delay > 0 {
-		r.CancelAt(now)
-		return false, delay
-	}
-	return true, 0
+	return takeToken(limiter, p.clock())
 }
 
 // preAuthReapSweep caps the number of entries inspected per Allow call. The
@@ -149,13 +138,7 @@ func WritePreAuthDenied(w http.ResponseWriter, r *http.Request, key string, retr
 		attrs = append(attrs, slog.String("forwarded_client_ip", fwd))
 	}
 	logger.Warn("preauth_rate_limited", attrs...)
-	if retryAfter > 0 {
-		secs := int64(math.Ceil(retryAfter.Seconds()))
-		if secs < 1 {
-			secs = 1
-		}
-		w.Header().Set("Retry-After", fmt.Sprintf("%d", secs))
-	}
+	setRetryAfter(w.Header(), retryAfter)
 	http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
 }
 

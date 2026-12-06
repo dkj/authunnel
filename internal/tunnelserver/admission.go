@@ -1,9 +1,7 @@
 package tunnelserver
 
 import (
-	"fmt"
 	"log/slog"
-	"math"
 	"net/http"
 	"sync"
 	"time"
@@ -142,21 +140,9 @@ func (a *Admitter) Admit(subject string) (decision AdmitDecision, release func()
 	}
 
 	if entry.limiter != nil {
-		now := a.clock()
-		r := entry.limiter.ReserveN(now, 1)
-		if !r.OK() {
-			// Burst is smaller than the requested tokens; should not happen
-			// for n=1 with burst>=1 but handled defensively.
+		if ok, retry := takeToken(entry.limiter, a.clock()); !ok {
 			a.maybeRemoveIdleLocked(subject, entry)
-			return AdmitDeniedRate, func() {}, time.Second
-		}
-		delay := r.DelayFrom(now)
-		if delay > 0 {
-			// Cancel the reservation so the tokens are returned to the
-			// bucket rather than consumed by a call that will fail.
-			r.CancelAt(now)
-			a.maybeRemoveIdleLocked(subject, entry)
-			return AdmitDeniedRate, func() {}, delay
+			return AdmitDeniedRate, func() {}, retry
 		}
 	}
 
@@ -214,15 +200,7 @@ func writeAdmissionDenied(w http.ResponseWriter, r *http.Request, decision Admit
 	}
 	logger.Warn("tunnel_admission_denied", attrs...)
 
-	if retryAfter > 0 {
-		// Retry-After is specified in whole seconds; round up so a tiny
-		// reservation delay is not reported as 0.
-		secs := int64(math.Ceil(retryAfter.Seconds()))
-		if secs < 1 {
-			secs = 1
-		}
-		w.Header().Set("Retry-After", fmt.Sprintf("%d", secs))
-	}
+	setRetryAfter(w.Header(), retryAfter)
 	http.Error(w, msg, status)
 }
 

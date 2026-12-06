@@ -37,7 +37,7 @@ func TestNewPreAuthLimiterDisabledWhenRateZero(t *testing.T) {
 	}
 }
 
-func TestPreAuthLimiterAllowsWithinBurst(t *testing.T) {
+func TestPreAuthLimiterDenialsPreserveRefillTime(t *testing.T) {
 	clk := newPreAuthTestClock(time.Unix(1_700_000_000, 0))
 	p := newPreAuthLimiterWithClock(PreAuthConfig{Rate: 1, Burst: 3}, clk.Now)
 
@@ -47,12 +47,15 @@ func TestPreAuthLimiterAllowsWithinBurst(t *testing.T) {
 			t.Fatalf("attempt %d: expected allow, got deny (retryAfter=%v)", i+1, retryAfter)
 		}
 	}
-	ok, retryAfter := p.Allow("203.0.113.10")
-	if ok {
-		t.Fatalf("expected deny after burst, got allow")
+	for i := 0; i < 3; i++ {
+		ok, retry := p.Allow("203.0.113.10")
+		if ok || retry != time.Second {
+			t.Fatalf("denial %d: got (%t, %v), want (false, 1s)", i+1, ok, retry)
+		}
 	}
-	if retryAfter <= 0 {
-		t.Fatalf("expected positive retryAfter, got %v", retryAfter)
+	clk.Advance(time.Second)
+	if ok, retry := p.Allow("203.0.113.10"); !ok || retry != 0 {
+		t.Fatalf("at refill: got (%t, %v), want (true, 0s)", ok, retry)
 	}
 }
 
