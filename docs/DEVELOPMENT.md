@@ -35,6 +35,7 @@ flows are easy to locate.
 - [`internal/wsconn/control.go`](../internal/wsconn/control.go) defines the control message names and JSON payloads shared by client and server.
 - [`internal/wsconn/wsconn.go`](../internal/wsconn/wsconn.go)
   - `MultiplexConn` adapter: wraps a `*websocket.Conn` as `net.Conn` for binary SOCKS5 data, routing text frames to a control channel for longevity messages (expiry warnings, disconnect, token refresh)
+- [`internal/wstest/`](../internal/wstest/) is a test-only package providing IPv4 loopback HTTP and HTTPS servers and connected WebSocket pairs.
 
 ## Auth-flow invariants
 
