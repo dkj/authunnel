@@ -213,6 +213,29 @@ func TestParseServerConfigAllowsValidFlagWhenEnvLogLevelIsInvalid(t *testing.T) 
 	}
 }
 
+func TestParseServerConfigChecksScalarEnvBeforeArgs(t *testing.T) {
+	getenv := commonAllowGetenv(map[string]string{
+		"EXPIRY_WARNING": "-1s",
+		"DIAL_TIMEOUT":   "-2s",
+	})
+	for _, arg := range []string{"--expiry-warning=0", "--help", "help", "--version", "version"} {
+		t.Run(arg, func(t *testing.T) {
+			_, err := parseServerConfig([]string{arg}, getenv)
+			if err == nil || err.Error() != "EXPIRY_WARNING: must not be negative" {
+				t.Fatalf("expected the first invalid environment setting, got %v", err)
+			}
+		})
+	}
+}
+
+func TestParseServerConfigChecksRedirectPortRangeAfterFlags(t *testing.T) {
+	getenv := commonAllowGetenv(map[string]string{"CLIENT_REDIRECT_PORT": "70000"})
+	cfg, err := parseServerConfig([]string{"--allow-open-egress", "--client-id=test", "--client-redirect-port=08080"}, getenv)
+	if err != nil || cfg.ClientRedirectPort != 8080 {
+		t.Fatalf("got port %d, err %v; want 8080", cfg.ClientRedirectPort, err)
+	}
+}
+
 func TestParseServerConfigRejectsInvalidLogLevel(t *testing.T) {
 	_, err := parseServerConfig([]string{
 		"--log-level", "verbose",
