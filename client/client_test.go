@@ -19,6 +19,7 @@ import (
 	"github.com/coder/websocket"
 
 	"authunnel/internal/wsconn"
+	"authunnel/internal/wstest"
 )
 
 // TestProxyForwardsBidirectionalTraffic validates that proxy copies bytes
@@ -359,63 +360,6 @@ func runMockSOCKS5ServerSuccess(conn net.Conn, t *testing.T) error {
 	return err
 }
 
-// wsPair creates a connected pair of MultiplexConns over a real WebSocket.
-func wsPair(t *testing.T) (server *wsconn.MultiplexConn, client *wsconn.MultiplexConn) {
-	t.Helper()
-	serverReady := make(chan *wsconn.MultiplexConn, 1)
-	serverCtx, serverCancel := context.WithCancel(context.Background())
-
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen on IPv4 loopback: %v", err)
-	}
-	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			t.Errorf("server websocket accept: %v", err)
-			return
-		}
-		mc := wsconn.New(serverCtx, c)
-		serverReady <- mc
-		<-serverCtx.Done()
-	}))
-	ts.Listener = ln
-	ts.Start()
-	t.Cleanup(func() {
-		serverCancel()
-		ts.Close()
-	})
-
-	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http")
-	c, _, err := websocket.Dial(context.Background(), wsURL, nil)
-	if err != nil {
-		t.Fatalf("client websocket dial: %v", err)
-	}
-	clientConn := wsconn.New(context.Background(), c)
-	t.Cleanup(func() { clientConn.Close() })
-
-	select {
-	case sc := <-serverReady:
-		return sc, clientConn
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for server connection")
-		return nil, nil
-	}
-}
-
-// drainBinaryFrames starts a background reader that drives text-frame dispatch.
-func drainBinaryFrames(t *testing.T, conn *wsconn.MultiplexConn) {
-	t.Helper()
-	go func() {
-		buf := make([]byte, 1024)
-		for {
-			if _, err := conn.Read(buf); err != nil {
-				return
-			}
-		}
-	}()
-}
-
 // fakeTokenSource is a test double for authTokenSource.
 type fakeTokenSource struct {
 	token string
@@ -467,9 +411,9 @@ func TestHandleControlMessagesWarnsOnlyWhenDeadlineDidNotMove(t *testing.T) {
 				log.SetFlags(flags)
 			})
 
-			serverConn, clientConn := wsPair(t)
-			drainBinaryFrames(t, clientConn)
-			drainBinaryFrames(t, serverConn)
+			serverConn, clientConn := wstest.Pair(t)
+			wstest.DrainBinary(t, clientConn)
+			wstest.DrainBinary(t, serverConn)
 
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -501,9 +445,9 @@ func TestHandleControlMessagesWarnsOnlyWhenDeadlineDidNotMove(t *testing.T) {
 // reason "token", the client obtains a fresh token from its source and sends
 // a token_refresh control message back.
 func TestHandleControlMessagesRefreshesOnTokenWarning(t *testing.T) {
-	serverConn, clientConn := wsPair(t)
-	drainBinaryFrames(t, clientConn)
-	drainBinaryFrames(t, serverConn)
+	serverConn, clientConn := wstest.Pair(t)
+	wstest.DrainBinary(t, clientConn)
+	wstest.DrainBinary(t, serverConn)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -547,9 +491,9 @@ func TestHandleControlMessagesRefreshesOnTokenWarning(t *testing.T) {
 // TestHandleControlMessagesClosesOnDisconnect verifies that the client closes
 // the connection and returns when the server sends a disconnect message.
 func TestHandleControlMessagesClosesOnDisconnect(t *testing.T) {
-	serverConn, clientConn := wsPair(t)
-	drainBinaryFrames(t, clientConn)
-	drainBinaryFrames(t, serverConn)
+	serverConn, clientConn := wstest.Pair(t)
+	wstest.DrainBinary(t, clientConn)
+	wstest.DrainBinary(t, serverConn)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -580,9 +524,9 @@ func TestHandleControlMessagesClosesOnDisconnect(t *testing.T) {
 // TestHandleControlMessagesIgnoresNonTokenWarning verifies that an
 // expiry_warning with reason "max_duration" does NOT trigger a token refresh.
 func TestHandleControlMessagesIgnoresNonTokenWarning(t *testing.T) {
-	serverConn, clientConn := wsPair(t)
-	drainBinaryFrames(t, clientConn)
-	drainBinaryFrames(t, serverConn)
+	serverConn, clientConn := wstest.Pair(t)
+	wstest.DrainBinary(t, clientConn)
+	wstest.DrainBinary(t, serverConn)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
