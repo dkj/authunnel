@@ -14,6 +14,7 @@ import (
 
 	"authunnel/internal/authmeta"
 	"authunnel/internal/wsconn"
+	"authunnel/internal/wstest"
 )
 
 // injectedControlBytes is what a tunnel server may legally put in a JSON string:
@@ -79,9 +80,9 @@ func TestControlMessageReasonsAreEscapedInTheLog(t *testing.T) {
 				log.SetFlags(flags)
 			})
 
-			serverConn, clientConn := wsPair(t)
-			drainBinaryFrames(t, clientConn)
-			drainBinaryFrames(t, serverConn)
+			serverConn, clientConn := wstest.Pair(t)
+			wstest.DrainBinary(t, clientConn)
+			wstest.DrainBinary(t, serverConn)
 
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()

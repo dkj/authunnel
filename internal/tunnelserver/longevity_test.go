@@ -5,17 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"net"
-	"net/http"
-	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 
 	"authunnel/internal/wsconn"
+	"authunnel/internal/wstest"
 )
 
 // mockValidator is a test double for TokenValidator that returns preconfigured
@@ -31,52 +27,7 @@ func (m *mockValidator) ValidateAccessToken(_ context.Context, token string) (*o
 	return nil, fmt.Errorf("invalid token")
 }
 
-// wsPair creates a connected pair of MultiplexConns over a real WebSocket.
-func wsPair(t *testing.T) (server *wsconn.MultiplexConn, client *wsconn.MultiplexConn) {
-	t.Helper()
-	serverReady := make(chan *wsconn.MultiplexConn, 1)
-	serverCtx, serverCancel := context.WithCancel(context.Background())
-
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen on IPv4 loopback: %v", err)
-	}
-	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			t.Errorf("server websocket accept: %v", err)
-			return
-		}
-		mc := wsconn.New(serverCtx, c)
-		serverReady <- mc
-		<-serverCtx.Done()
-	}))
-	ts.Listener = ln
-	ts.Start()
-	t.Cleanup(func() {
-		serverCancel()
-		ts.Close()
-	})
-
-	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http")
-	c, _, err := websocket.Dial(context.Background(), wsURL, nil)
-	if err != nil {
-		t.Fatalf("client websocket dial: %v", err)
-	}
-	clientConn := wsconn.New(context.Background(), c)
-	t.Cleanup(func() { clientConn.Close() })
-
-	select {
-	case sc := <-serverReady:
-		return sc, clientConn
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for server connection")
-		return nil, nil
-	}
-}
-
-// readControl reads from the client-side control channel, driving Read() in
-// the background so text frames are dispatched.
+// readControl waits for a dispatched control message or the timeout.
 func readControl(t *testing.T, client *wsconn.MultiplexConn, timeout time.Duration) (wsconn.ControlMessage, bool) {
 	t.Helper()
 	select {
@@ -85,20 +36,6 @@ func readControl(t *testing.T, client *wsconn.MultiplexConn, timeout time.Durati
 	case <-time.After(timeout):
 		return wsconn.ControlMessage{}, false
 	}
-}
-
-// drainBinary runs a background reader on conn so that text frames are
-// dispatched to the control channel.
-func drainBinary(t *testing.T, conn *wsconn.MultiplexConn) {
-	t.Helper()
-	go func() {
-		buf := make([]byte, 1024)
-		for {
-			if _, err := conn.Read(buf); err != nil {
-				return
-			}
-		}
-	}()
 }
 
 func makeClaims(subject string, expiry time.Time) *oidc.AccessTokenClaims {
@@ -111,8 +48,8 @@ func makeClaims(subject string, expiry time.Time) *oidc.AccessTokenClaims {
 }
 
 func TestTokenRefreshAccepted(t *testing.T) {
-	serverConn, clientConn := wsPair(t)
-	drainBinary(t, clientConn)
+	serverConn, clientConn := wstest.Pair(t)
+	wstest.DrainBinary(t, clientConn)
 
 	originalExpiry := time.Now().Add(2 * time.Second)
 	newExpiry := time.Now().Add(1 * time.Hour)
@@ -133,7 +70,7 @@ func TestTokenRefreshAccepted(t *testing.T) {
 	}, time.Now(), slog.Default())
 
 	// Drive server-side reads so it can receive control messages.
-	drainBinary(t, serverConn)
+	wstest.DrainBinary(t, serverConn)
 
 	// Wait for the expiry warning before refreshing.
 	msg, ok := readControl(t, clientConn, 2*time.Second)
@@ -191,9 +128,9 @@ func TestTokenRefreshAccepted(t *testing.T) {
 }
 
 func TestTokenRefreshRejectedInvalidToken(t *testing.T) {
-	serverConn, clientConn := wsPair(t)
-	drainBinary(t, clientConn)
-	drainBinary(t, serverConn)
+	serverConn, clientConn := wstest.Pair(t)
+	wstest.DrainBinary(t, clientConn)
+	wstest.DrainBinary(t, serverConn)
 
 	claims := makeClaims("user-1", time.Now().Add(10*time.Minute))
 	validator := &mockValidator{tokens: map[string]*oidc.AccessTokenClaims{}}
@@ -232,9 +169,9 @@ func TestTokenRefreshRejectedInvalidToken(t *testing.T) {
 }
 
 func TestTokenRefreshRejectedSubjectMismatch(t *testing.T) {
-	serverConn, clientConn := wsPair(t)
-	drainBinary(t, clientConn)
-	drainBinary(t, serverConn)
+	serverConn, clientConn := wstest.Pair(t)
+	wstest.DrainBinary(t, clientConn)
+	wstest.DrainBinary(t, serverConn)
 
 	claims := makeClaims("user-1", time.Now().Add(10*time.Minute))
 	validator := &mockValidator{
@@ -281,9 +218,9 @@ func TestTokenRefreshRejectedSubjectMismatch(t *testing.T) {
 // keeps the tunnel authenticated until nbf arrives, so there is no
 // unauthenticated interval.
 func TestTokenRefreshAcceptedFutureNbfWithinDeadline(t *testing.T) {
-	serverConn, clientConn := wsPair(t)
-	drainBinary(t, clientConn)
-	drainBinary(t, serverConn)
+	serverConn, clientConn := wstest.Pair(t)
+	wstest.DrainBinary(t, clientConn)
+	wstest.DrainBinary(t, serverConn)
 
 	// Original token: the tunnel's initial authorisation window.
 	originalExpiry := time.Now().Add(3 * time.Second)
@@ -349,9 +286,9 @@ func TestTokenRefreshAcceptedFutureNbfWithinDeadline(t *testing.T) {
 // accepting it would leave the tunnel unauthenticated between the old
 // token's expiry and the new token's activation.
 func TestTokenRefreshRejectedNbfAfterDeadline(t *testing.T) {
-	serverConn, clientConn := wsPair(t)
-	drainBinary(t, clientConn)
-	drainBinary(t, serverConn)
+	serverConn, clientConn := wstest.Pair(t)
+	wstest.DrainBinary(t, clientConn)
+	wstest.DrainBinary(t, serverConn)
 
 	claims := makeClaims("user-1", time.Now().Add(10*time.Minute))
 
@@ -401,9 +338,9 @@ func TestTokenRefreshRejectedNbfAfterDeadline(t *testing.T) {
 }
 
 func TestTokenRefreshRejectedEmptyPayload(t *testing.T) {
-	serverConn, clientConn := wsPair(t)
-	drainBinary(t, clientConn)
-	drainBinary(t, serverConn)
+	serverConn, clientConn := wstest.Pair(t)
+	wstest.DrainBinary(t, clientConn)
+	wstest.DrainBinary(t, serverConn)
 
 	claims := makeClaims("user-1", time.Now().Add(10*time.Minute))
 	validator := &mockValidator{}
@@ -442,9 +379,9 @@ func TestTokenRefreshRejectedEmptyPayload(t *testing.T) {
 }
 
 func TestTokenRefreshRejectedWhenExpiryNotEnforced(t *testing.T) {
-	serverConn, clientConn := wsPair(t)
-	drainBinary(t, clientConn)
-	drainBinary(t, serverConn)
+	serverConn, clientConn := wstest.Pair(t)
+	wstest.DrainBinary(t, clientConn)
+	wstest.DrainBinary(t, serverConn)
 
 	claims := makeClaims("user-1", time.Now().Add(10*time.Minute))
 	validator := &mockValidator{
@@ -492,9 +429,9 @@ func TestTokenRefreshRejectedWhenExpiryNotEnforced(t *testing.T) {
 // warning timer forward. With exp far away and warning=2s, a same-exp refresh
 // at T+0 should leave the warning timer at its original schedule, not halve it.
 func TestTokenRefreshSameExpiryBeforeWarningKeepsTimer(t *testing.T) {
-	serverConn, clientConn := wsPair(t)
-	drainBinary(t, clientConn)
-	drainBinary(t, serverConn)
+	serverConn, clientConn := wstest.Pair(t)
+	wstest.DrainBinary(t, clientConn)
+	wstest.DrainBinary(t, serverConn)
 
 	// Token expires in 10s, warning at 2s before deadline → warning at T+8s.
 	sameExpiry := time.Now().Add(10 * time.Second)
@@ -557,9 +494,9 @@ func TestTokenRefreshSameExpiryBeforeWarningKeepsTimer(t *testing.T) {
 // same expiry is accepted (common with providers like Auth0 that cache access
 // tokens) but timers are not reset.
 func TestTokenRefreshAcceptsSameExpiry(t *testing.T) {
-	serverConn, clientConn := wsPair(t)
-	drainBinary(t, clientConn)
-	drainBinary(t, serverConn)
+	serverConn, clientConn := wstest.Pair(t)
+	wstest.DrainBinary(t, clientConn)
+	wstest.DrainBinary(t, serverConn)
 
 	sameExpiry := time.Now().Add(10 * time.Minute)
 	claims := makeClaims("user-1", sameExpiry)
@@ -608,9 +545,9 @@ func TestTokenRefreshAcceptsSameExpiry(t *testing.T) {
 // TestTokenRefreshRejectedExpiryReduced verifies that a refreshed token with
 // an earlier expiry than the current one is rejected.
 func TestTokenRefreshRejectedExpiryReduced(t *testing.T) {
-	serverConn, clientConn := wsPair(t)
-	drainBinary(t, clientConn)
-	drainBinary(t, serverConn)
+	serverConn, clientConn := wstest.Pair(t)
+	wstest.DrainBinary(t, clientConn)
+	wstest.DrainBinary(t, serverConn)
 
 	currentExpiry := time.Now().Add(10 * time.Minute)
 	claims := makeClaims("user-1", currentExpiry)
@@ -653,9 +590,9 @@ func TestTokenRefreshRejectedExpiryReduced(t *testing.T) {
 }
 
 func TestTokenRefreshRejectedMalformedJSON(t *testing.T) {
-	serverConn, clientConn := wsPair(t)
-	drainBinary(t, clientConn)
-	drainBinary(t, serverConn)
+	serverConn, clientConn := wstest.Pair(t)
+	wstest.DrainBinary(t, clientConn)
+	wstest.DrainBinary(t, serverConn)
 
 	claims := makeClaims("user-1", time.Now().Add(10*time.Minute))
 	validator := &mockValidator{}
@@ -699,9 +636,9 @@ func TestTokenRefreshRejectedMalformedJSON(t *testing.T) {
 // soon; a refresh extends it far into the future. The test asserts the tunnel
 // survives well past the original deadline.
 func TestTokenRefreshResetsDeadlineTimer(t *testing.T) {
-	serverConn, clientConn := wsPair(t)
-	drainBinary(t, clientConn)
-	drainBinary(t, serverConn)
+	serverConn, clientConn := wstest.Pair(t)
+	wstest.DrainBinary(t, clientConn)
+	wstest.DrainBinary(t, serverConn)
 
 	// Original token expires in 1.5s; refreshed token expires in 1h.
 	originalExpiry := time.Now().Add(1500 * time.Millisecond)
@@ -776,9 +713,9 @@ func TestTokenRefreshResetsDeadlineTimer(t *testing.T) {
 // lifetime (not immediately, which would create a tight loop) and the client
 // still gets a future chance to refresh.
 func TestTokenRefreshDefersWarningWhenInsideWarningWindow(t *testing.T) {
-	serverConn, clientConn := wsPair(t)
-	drainBinary(t, clientConn)
-	drainBinary(t, serverConn)
+	serverConn, clientConn := wstest.Pair(t)
+	wstest.DrainBinary(t, clientConn)
+	wstest.DrainBinary(t, serverConn)
 
 	// Token lifetime (2s) < ExpiryWarning (5s). The warning fires immediately
 	// at startup.
@@ -862,9 +799,9 @@ func TestTokenRefreshDefersWarningWhenInsideWarningWindow(t *testing.T) {
 // retry warning at remaining/2. When the retry fires, the client refreshes
 // again — this time with a genuinely new token — and the tunnel extends.
 func TestExpiryGraceWarningGTGraceRetriesUntilNewToken(t *testing.T) {
-	serverConn, clientConn := wsPair(t)
-	drainBinary(t, clientConn)
-	drainBinary(t, serverConn)
+	serverConn, clientConn := wstest.Pair(t)
+	wstest.DrainBinary(t, clientConn)
+	wstest.DrainBinary(t, serverConn)
 
 	// Token expires in 3s, grace 1s → deadline at T+4s, warning 5s.
 	// Warning fires at max(0, 4s-5s) = T+0 (immediately).
@@ -959,9 +896,9 @@ func TestExpiryGraceWarningGTGraceRetriesUntilNewToken(t *testing.T) {
 // pushes the connection deadline past the token's raw exp claim. With a 1s
 // token and 2s grace, the tunnel should survive for ~3s total.
 func TestExpiryGraceExtendsTunnelBeyondTokenExp(t *testing.T) {
-	serverConn, clientConn := wsPair(t)
-	drainBinary(t, clientConn)
-	drainBinary(t, serverConn)
+	serverConn, clientConn := wstest.Pair(t)
+	wstest.DrainBinary(t, clientConn)
+	wstest.DrainBinary(t, serverConn)
 
 	// Token expires in 1s, but grace extends the connection deadline to 3s.
 	tokenExpiry := time.Now().Add(1 * time.Second)
@@ -1002,9 +939,9 @@ func TestExpiryGraceExtendsTunnelBeyondTokenExp(t *testing.T) {
 // exp. With a 3s token, 3s grace, and 1s warning, the deadline is at T+6s
 // and the warning fires at T+5s — well past the raw token exp.
 func TestExpiryGraceWarningRelativeToDeadline(t *testing.T) {
-	serverConn, clientConn := wsPair(t)
-	drainBinary(t, clientConn)
-	drainBinary(t, serverConn)
+	serverConn, clientConn := wstest.Pair(t)
+	wstest.DrainBinary(t, clientConn)
+	wstest.DrainBinary(t, serverConn)
 
 	tokenExpiry := time.Now().Add(3 * time.Second)
 	claims := makeClaims("user-1", tokenExpiry)
@@ -1044,7 +981,7 @@ func TestExpiryGraceWarningRelativeToDeadline(t *testing.T) {
 // deadline-critical select in manageTunnelLongevity must observe its
 // tokenDeadlineTimer regardless of writer back-pressure.
 func TestExpiryCancellationFiresWhenPeerStopsReading(t *testing.T) {
-	serverConn, _ := wsPair(t)
+	serverConn, _ := wstest.Pair(t)
 	// Deliberately do NOT drain the client side. Any control frame the
 	// writer goroutine attempts will park inside ws.Write once buffers
 	// fill, which used to also park the longevity select.
