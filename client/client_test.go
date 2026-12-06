@@ -370,19 +370,19 @@ func (f *fakeTokenSource) TokenAfterRejection(context.Context, string) (string, 
 // not_extended as false, so the two sides need no synchronised upgrade.
 func TestHandleControlMessagesWarnsOnlyWhenDeadlineDidNotMove(t *testing.T) {
 	for name, tt := range map[string]struct {
-		payload  map[string]any
+		payload  json.RawMessage
 		wantWarn bool
 	}{
 		"deadline did not move": {
-			payload:  map[string]any{"expires_at": "2026-04-14T22:56:00Z", "not_extended": true},
+			payload:  json.RawMessage(`{"expires_at":"2026-04-14T22:56:00Z","not_extended":true}`),
 			wantWarn: true,
 		},
 		"deadline moved": {
-			payload:  map[string]any{"expires_at": "2026-04-14T22:56:00Z", "not_extended": false},
+			payload:  json.RawMessage(`{"expires_at":"2026-04-14T22:56:00Z","not_extended":false}`),
 			wantWarn: false,
 		},
 		"server predating the field": {
-			payload:  map[string]any{"expires_at": "2026-04-14T22:56:00Z"},
+			payload:  json.RawMessage(`{"expires_at":"2026-04-14T22:56:00Z"}`),
 			wantWarn: false,
 		},
 	} {
@@ -404,11 +404,7 @@ func TestHandleControlMessagesWarnsOnlyWhenDeadlineDidNotMove(t *testing.T) {
 			defer cancel()
 			go handleControlMessages(ctx, clientConn, &fakeTokenSource{token: "t"})
 
-			data, err := json.Marshal(tt.payload)
-			if err != nil {
-				t.Fatalf("marshal payload: %v", err)
-			}
-			if err := serverConn.SendControl(wsconn.ControlMessage{Type: "token_accepted", Data: data}); err != nil {
+			if err := serverConn.SendControl(wsconn.ControlMessage{Type: "token_accepted", Data: tt.payload}); err != nil {
 				t.Fatalf("send token_accepted: %v", err)
 			}
 
