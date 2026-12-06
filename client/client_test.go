@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -109,43 +110,47 @@ func TestHandleSOCKSClientClosesLocalConnOnSetupError(t *testing.T) {
 }
 
 func TestProxyCommandClosesWebSocketAfterRejectedConnect(t *testing.T) {
-	done := make(chan struct{})
+	serverResult := make(chan error, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer close(done)
-		conn, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		defer conn.CloseNow()
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-		defer cancel()
-		// Accept the greeting, then reject the CONNECT request with "connection refused".
-		for _, reply := range [][]byte{{5, 0}, {5, 5, 0, 1, 0, 0, 0, 0, 0, 0}} {
-			if _, _, err := conn.Read(ctx); err != nil {
-				t.Error(err)
-				return
-			}
-			if err := conn.Write(ctx, websocket.MessageBinary, reply); err != nil {
-				t.Error(err)
-				return
-			}
-		}
-		if _, _, err := conn.Read(ctx); websocket.CloseStatus(err) != websocket.StatusNormalClosure {
-			t.Errorf("server read after rejected CONNECT = %v, want normal WebSocket close", err)
-		}
+		serverResult <- rejectConnectAndWaitForClose(w, r)
 	}))
 	defer srv.Close()
 	cfg := clientConfig{TunnelURL: srv.URL, TargetHost: "example.com", TargetPort: 22}
 	err := runProxyCommandMode(t.Context(), cfg, &fakeTokenSource{token: "test"})
 	if err == nil || err.Error() != "socks5 connect failed: connect rejected with reply code 5" {
-		t.Fatalf("unexpected CONNECT result: %v", err)
+		t.Errorf("unexpected CONNECT result: %v", err)
 	}
 	select {
-	case <-done:
+	case err := <-serverResult:
+		if err != nil {
+			t.Fatal(err)
+		}
 	case <-time.After(6 * time.Second):
 		t.Fatal("server did not observe WebSocket closure")
 	}
+}
+
+func rejectConnectAndWaitForClose(w http.ResponseWriter, r *http.Request) error {
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return err
+	}
+	defer conn.CloseNow()
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	// Accept the greeting, then reject CONNECT with "connection refused" and bind address 0.0.0.0:0.
+	for _, reply := range [][]byte{{5, 0}, {5, 5, 0, 1, 0, 0, 0, 0, 0, 0}} {
+		if _, _, err := conn.Read(ctx); err != nil {
+			return err
+		}
+		if err := conn.Write(ctx, websocket.MessageBinary, reply); err != nil {
+			return err
+		}
+	}
+	if _, _, err := conn.Read(ctx); websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+		return fmt.Errorf("server read after rejected CONNECT = %v, want normal WebSocket close", err)
+	}
+	return nil
 }
 
 // TestBuildSOCKS5ConnectRequestDomain ensures hostname-based CONNECT requests
