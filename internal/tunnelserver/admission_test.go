@@ -119,17 +119,15 @@ func TestAdmit_RateLimitDeterministic(t *testing.T) {
 	r1()
 	r2()
 
-	// Third admit exhausts the bucket.
-	d3, _, retry := a.Admit("alice")
-	if d3 != AdmitDeniedRate {
-		t.Fatalf("third admit should hit rate limit, got %v", d3)
-	}
-	if retry <= 0 {
-		t.Fatalf("rate-limit retry-after should be positive, got %v", retry)
+	// Denials at the same instant must leave the next token available on schedule.
+	for i := 0; i < 3; i++ {
+		decision, _, retry := a.Admit("alice")
+		if decision != AdmitDeniedRate || retry != time.Second {
+			t.Fatalf("denial %d: got (%v, %v), want (rate, 1s)", i+1, decision, retry)
+		}
 	}
 
-	// Advance past the refill and verify admission resumes.
-	advance(2 * time.Second)
+	advance(time.Second)
 	d4, r4, _ := a.Admit("alice")
 	if d4 != AdmitOK {
 		t.Fatalf("admit after refill should succeed, got %v", d4)
