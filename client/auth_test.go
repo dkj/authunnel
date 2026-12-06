@@ -397,6 +397,7 @@ func TestManagedOIDCTokenSourceUsesCachedValidTokenWithoutBrowser(t *testing.T) 
 
 func TestManagedOIDCTokenSourceRefreshesExpiredTokenBeforeBrowser(t *testing.T) {
 	provider := newFakeOIDCProvider(t)
+	provider.rotateRefreshTokens = true
 	cachePath := filepathForTest(t, "tokens.json")
 	cache := tokenCache{
 		Issuer:       provider.issuer(),
@@ -424,6 +425,9 @@ func TestManagedOIDCTokenSourceRefreshesExpiredTokenBeforeBrowser(t *testing.T) 
 	token, err := source.AccessToken(context.Background(), true)
 	if err != nil {
 		t.Fatalf("expected refresh flow to succeed, got error: %v", err)
+	}
+	if got := readTokenCacheForTest(t, cachePath).RefreshToken; got != "refresh-token-2" {
+		t.Fatalf("cached refresh token = %q, want the replacement refresh-token-2", got)
 	}
 	if token != provider.refreshedAccessToken {
 		t.Fatalf("unexpected token: got %q want %q", token, provider.refreshedAccessToken)
@@ -928,9 +932,10 @@ type fakeOIDCProvider struct {
 
 	mu sync.Mutex
 
-	lastCodeChallenge string
-	redirectState     string
-	rejectRefresh     bool
+	lastCodeChallenge   string
+	redirectState       string
+	rejectRefresh       bool
+	rotateRefreshTokens bool
 
 	validRefreshToken    string
 	refreshedAccessToken string
@@ -1095,6 +1100,9 @@ func (p *fakeOIDCProvider) handleToken(w http.ResponseWriter, r *http.Request) {
 		if r.Form.Get("refresh_token") != p.validRefreshToken {
 			http.Error(w, "invalid refresh token", http.StatusBadRequest)
 			return
+		}
+		if p.rotateRefreshTokens {
+			p.validRefreshToken = fmt.Sprintf("refresh-token-%d", p.refreshRequestCount+1)
 		}
 		writeJSONForTest(p.t, w, map[string]any{
 			"access_token":  p.refreshedAccessToken,
