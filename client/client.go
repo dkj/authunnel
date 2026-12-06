@@ -548,26 +548,12 @@ func tightenUnixSocketPermissions(unixSocketPath string) error {
 }
 
 func handleSOCKSClient(ctx context.Context, cfg clientConfig, source authTokenSource, localConn net.Conn) error {
-	token, err := source.AccessToken(ctx, true)
+	defer localConn.Close()
+	remoteConn, cleanup, err := openClientTunnel(ctx, cfg, source)
 	if err != nil {
-		_ = localConn.Close()
-		return fmt.Errorf("resolve access token: %w", err)
+		return err
 	}
-
-	wsConn, _, err := dialTunnelWithRecovery(ctx, cfg, source, token)
-	if err != nil {
-		_ = localConn.Close()
-		return fmt.Errorf("websocket dial failed: %w", err)
-	}
-
-	// Scope the context to this tunnel so the control-message goroutine
-	// exits when proxy() returns, avoiding goroutine leaks in unix-socket
-	// mode where many connections are handled sequentially.
-	connCtx, connCancel := context.WithCancel(ctx)
-	defer connCancel()
-
-	remoteConn := wsconn.New(connCtx, wsConn)
-	go handleControlMessages(connCtx, remoteConn, source)
+	defer cleanup()
 	proxy(localConn, remoteConn)
 	return nil
 }
@@ -581,24 +567,11 @@ func handleSOCKSClient(ctx context.Context, cfg clientConfig, source authTokenSo
 // goroutine handles server-initiated control messages (expiry warnings, token
 // refresh) so the tunnel can be extended without disrupting the SSH session.
 func runProxyCommandMode(ctx context.Context, cfg clientConfig, source authTokenSource) error {
-	token, err := source.AccessToken(ctx, true)
+	remoteConn, cleanup, err := openClientTunnel(ctx, cfg, source)
 	if err != nil {
-		return fmt.Errorf("resolve access token: %w", err)
+		return err
 	}
-
-	wsConn, _, err := dialTunnelWithRecovery(ctx, cfg, source, token)
-	if err != nil {
-		return fmt.Errorf("websocket dial failed: %w", err)
-	}
-	defer wsConn.CloseNow()
-
-	connCtx, connCancel := context.WithCancel(ctx)
-	defer connCancel()
-
-	remoteConn := wsconn.New(connCtx, wsConn)
-	defer remoteConn.Close()
-
-	go handleControlMessages(connCtx, remoteConn, source)
+	defer cleanup()
 
 	if err := performSOCKS5Connect(remoteConn, cfg.TargetHost, cfg.TargetPort); err != nil {
 		return fmt.Errorf("socks5 connect failed: %w", err)
@@ -607,6 +580,31 @@ func runProxyCommandMode(ctx context.Context, cfg clientConfig, source authToken
 	stdioConn := &stdioConn{in: cfg.Stdin, out: cfg.Stdout}
 	proxy(stdioConn, remoteConn)
 	return nil
+}
+
+// openClientTunnel starts the control handler for one authenticated tunnel.
+// Callers defer cleanup: it closes the multiplexed connection, cancels the
+// handler's context even if reads stopped mid-handshake, then closes the raw
+// WebSocket immediately if it is still open.
+func openClientTunnel(ctx context.Context, cfg clientConfig, source authTokenSource) (*wsconn.MultiplexConn, func(), error) {
+	token, err := source.AccessToken(ctx, true)
+	if err != nil {
+		return nil, nil, fmt.Errorf("resolve access token: %w", err)
+	}
+	wsConn, _, err := dialTunnelWithRecovery(ctx, cfg, source, token)
+	if err != nil {
+		return nil, nil, fmt.Errorf("websocket dial failed: %w", err)
+	}
+
+	connCtx, cancel := context.WithCancel(ctx)
+	remoteConn := wsconn.New(connCtx, wsConn)
+	go handleControlMessages(connCtx, remoteConn, source)
+	cleanup := func() {
+		_ = remoteConn.Close()
+		cancel()
+		_ = wsConn.CloseNow()
+	}
+	return remoteConn, cleanup, nil
 }
 
 // dialTunnelWithRecovery dials, and on a rejection gives the token source one chance
