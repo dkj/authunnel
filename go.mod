@@ -6,7 +6,7 @@ require (
 	github.com/armon/go-socks5 v0.0.0-20160902184237-e75332964ef5
 	github.com/coder/websocket v1.8.16
 	github.com/go-jose/go-jose/v4 v4.1.9
-	github.com/zitadel/oidc/v3 v3.53.2
+	github.com/zitadel/oidc/v3 v3.55.1
 	golang.org/x/crypto v0.61.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sys v0.51.0
